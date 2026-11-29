@@ -7,8 +7,24 @@ import { KhaaiRoom } from './rooms/KhaaiRoom.js';
 
 const PORT = Number(process.env.PORT || 2567);
 
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function resolveCorsOrigin(requestOrigin?: string): string {
+  if (!allowedOrigins.length) return requestOrigin || '*';
+  if (requestOrigin && allowedOrigins.includes(requestOrigin)) return requestOrigin;
+  return allowedOrigins[0];
+}
+
 const app = express();
-app.use(cors({ origin: true, credentials: true }));
+app.use(
+  cors({
+    origin: (origin, cb) => cb(null, resolveCorsOrigin(origin)),
+    credentials: true,
+  })
+);
 app.use(express.json());
 
 // Allow Colyseus matchmake XHR requests with credentials from any dev/prod origin
@@ -16,7 +32,7 @@ const ctrl = matchMaker.controller as unknown as {
   getCorsHeaders?: (headers?: Record<string, string | string[] | undefined>) => Record<string, string>;
 };
 ctrl.getCorsHeaders = (headers) => ({
-  'Access-Control-Allow-Origin': (headers?.origin as string) || 'http://localhost:5173',
+  'Access-Control-Allow-Origin': resolveCorsOrigin(headers?.origin as string | undefined),
   'Access-Control-Allow-Credentials': 'true',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization',
@@ -33,10 +49,10 @@ app.get('/api/rooms', async (_req, res) => {
       rooms.map((r) => ({
         roomId: r.roomId,
         roomCode: (r.metadata?.roomCode as string) || r.roomId.slice(0, 6).toUpperCase(),
-        players: r.clients,
-        maxClients: r.maxClients,
+        players: Number(r.metadata?.players ?? r.clients),
+        maxClients: 8,
         phase: (r.metadata?.phase as string) || 'warmup',
-        locked: Boolean(r.metadata?.locked || r.locked),
+        locked: Boolean(r.metadata?.locked),
       }))
     );
   } catch {

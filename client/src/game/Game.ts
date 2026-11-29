@@ -74,6 +74,7 @@ export class Game {
   private readonly mpOverlay = document.getElementById('mp-overlay')!;
   private readonly mpNameInput = document.getElementById('mp-name-input') as HTMLInputElement;
   private readonly mpCodeInput = document.getElementById('mp-code-input') as HTMLInputElement;
+  private readonly mpPasswordInput = document.getElementById('mp-password-input') as HTMLInputElement;
   private readonly mpRoomsList = document.getElementById('mp-rooms-list')!;
   private readonly mpErrorEl = document.getElementById('mp-error')!;
   private readonly hudSpeed = document.getElementById('hud-speed')!;
@@ -196,7 +197,15 @@ export class Game {
       }
     });
     this.lockRoomBtn.addEventListener('click', () => {
-      this.mp.sendToggleLock();
+      const isLocked = Boolean(this.mp.room?.state?.locked);
+      if (isLocked) {
+        this.mp.sendToggleLock('');
+      } else {
+        const pwd = window.prompt('Set room password (guests with the link need this):', '1234');
+        if (pwd && pwd.trim()) {
+          this.mp.sendToggleLock(pwd.trim());
+        }
+      }
     });
     this.fillBotsBtn.addEventListener('click', () => {
       this.mp.sendToggleFillBots();
@@ -841,8 +850,8 @@ export class Game {
         const row = document.createElement('div');
         row.className = 'mp-room-item';
         row.innerHTML = `
-          <span>ROOM <strong>${r.roomCode}</strong> (${r.players}/${r.maxClients}) · ${r.phase.toUpperCase()}</span>
-          <button class="mp-room-join" type="button">JOIN</button>
+          <span>${r.locked ? '🔒 ' : ''}ROOM <strong>${r.roomCode}</strong> (${r.players}/${r.maxClients}) · ${r.phase.toUpperCase()}</span>
+          <button class="mp-room-join" type="button">${r.players >= r.maxClients ? 'SPECTATE' : 'JOIN'}</button>
         `;
         row.querySelector('.mp-room-join')!.addEventListener('click', () => {
           void this.joinExistingRoom(r.roomId);
@@ -870,12 +879,13 @@ export class Game {
     this.mpErrorEl.classList.add('hidden');
     const name = this.mpNameInput.value.trim() || 'Driver';
     const code = this.mpCodeInput.value.trim();
+    const pwd = this.mpPasswordInput.value.trim();
     if (!code) {
       this.showMpError('Enter a room code to join');
       return;
     }
     try {
-      await this.mp.joinByCode(code, name, this.selectedVehicleId);
+      await this.mp.joinByCode(code, name, this.selectedVehicleId, pwd);
       this.enterMultiplayerRoom();
     } catch (err) {
       this.showMpError(err instanceof Error ? err.message : 'Failed to join room');
@@ -885,8 +895,9 @@ export class Game {
   private async joinExistingRoom(roomId: string): Promise<void> {
     this.mpErrorEl.classList.add('hidden');
     const name = this.mpNameInput.value.trim() || 'Driver';
+    const pwd = this.mpPasswordInput.value.trim();
     try {
-      await this.mp.joinById(roomId, name, this.selectedVehicleId);
+      await this.mp.joinById(roomId, name, this.selectedVehicleId, pwd);
       this.enterMultiplayerRoom();
     } catch (err) {
       this.showMpError(err instanceof Error ? err.message : 'Failed to join room');
@@ -919,6 +930,10 @@ export class Game {
 
     room.onMessage('kicked', () => {
       void this.leaveMultiplayerToMenu('You were kicked by the host.');
+    });
+
+    room.onMessage('roomClosed', (data: { reason?: string }) => {
+      void this.leaveMultiplayerToMenu(data?.reason || 'Room got closed by the host.');
     });
 
     room.onLeave((code) => {
@@ -1047,6 +1062,7 @@ export class Game {
           classId: VehicleClassId;
           ready: boolean;
           alive: boolean;
+          isSpectator: boolean;
           kills: number;
           rank: number;
           x: number;
@@ -1123,6 +1139,7 @@ export class Game {
     const chipHtml: string[] = [];
 
     state.players.forEach((p, id) => {
+      if (p.isSpectator) return;
       activeIds.add(id);
       totalCount += 1;
       if (p.alive) aliveCount += 1;
@@ -1187,8 +1204,9 @@ export class Game {
       state.players.forEach((p, id) => {
         const chip = document.createElement('span');
         chip.className = `lobby-player-chip${p.ready ? ' ready' : ''}`;
-        const hostTag = id === state.hostId ? '👑 ' : '';
-        chip.textContent = `${hostTag}${p.name}${p.ready ? ' ✅' : ''}`;
+        const hostTag = id === state.hostId ? '👑 HOST · ' : '';
+        const specTag = p.isSpectator ? ' (SPECTATOR)' : '';
+        chip.textContent = `${hostTag}${p.name}${specTag}${!p.isSpectator && p.ready ? ' ✅' : ''}`;
         if (isHost && id !== room.sessionId) {
           const kickBtn = document.createElement('button');
           kickBtn.className = 'kick-chip-btn';
@@ -1202,7 +1220,10 @@ export class Game {
       });
     }
     this.lobbyPlayersListEl.classList.toggle('hidden', state.phase !== 'warmup');
-    this.warmupActionsEl.classList.toggle('hidden', state.phase !== 'warmup');
+    this.warmupActionsEl.classList.toggle(
+      'hidden',
+      state.phase !== 'warmup' || Boolean(localPlayerState?.isSpectator)
+    );
 
     if (state.phase === 'warmup') {
       this.phaseStatusEl.textContent = 'WARM-UP — ALL PLAYERS READY TO START!';

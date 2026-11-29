@@ -48,7 +48,8 @@ export class MultiplayerClient {
   async joinByCode(
     roomCode: string,
     playerName: string,
-    classId: VehicleClassId
+    classId: VehicleClassId,
+    password?: string
   ): Promise<Room> {
     await this.firebase.ensureSignedIn();
     const code = roomCode.trim().toUpperCase();
@@ -60,6 +61,7 @@ export class MultiplayerClient {
     const room = await this.client.joinById(target.roomId, {
       name: playerName,
       classId,
+      password,
     });
     this.room = room;
     return room;
@@ -68,12 +70,14 @@ export class MultiplayerClient {
   async joinById(
     roomId: string,
     playerName: string,
-    classId: VehicleClassId
+    classId: VehicleClassId,
+    password?: string
   ): Promise<Room> {
     await this.firebase.ensureSignedIn();
     const room = await this.client.joinById(roomId, {
       name: playerName,
       classId,
+      password,
     });
     this.room = room;
     return room;
@@ -101,8 +105,8 @@ export class MultiplayerClient {
     this.room?.send('rematch');
   }
 
-  sendToggleLock(): void {
-    this.room?.send('toggleLock');
+  sendToggleLock(password: string): void {
+    this.room?.send('toggleLock', { password });
   }
 
   sendToggleFillBots(): void {

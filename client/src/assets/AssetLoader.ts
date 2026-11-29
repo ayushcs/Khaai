@@ -10,12 +10,14 @@ export class AssetLoader {
   private readonly modelCache = new Map<string, THREE.Group>();
 
   async loadModel(url: string): Promise<THREE.Group> {
-    const cached = this.modelCache.get(url);
+    const resolvedUrl =
+      url.startsWith('/') ? `${import.meta.env.BASE_URL}${url.slice(1)}` : url;
+    const cached = this.modelCache.get(resolvedUrl);
     if (cached) {
       return cached.clone(true);
     }
 
-    const gltf = await this.gltfLoader.loadAsync(url);
+    const gltf = await this.gltfLoader.loadAsync(resolvedUrl);
     const root = gltf.scene;
     root.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -23,7 +25,7 @@ export class AssetLoader {
         obj.receiveShadow = true;
       }
     });
-    this.modelCache.set(url, root);
+    this.modelCache.set(resolvedUrl, root);
     return root.clone(true);
   }
 }

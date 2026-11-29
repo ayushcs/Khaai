@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: khaai-colyseus-server
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm --workspace=server run build
+    startCommand: npm --workspace=server run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: ALLOWED_ORIGINS
+        sync: false

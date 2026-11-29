@@ -122,18 +122,20 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
       }
     });
 
-    this.onMessage('toggleLock', (client) => {
+    this.onMessage('toggleLock', (client, data?: { password?: string }) => {
       if (client.sessionId !== this.state.hostId) return;
-      this.state.locked = !this.state.locked;
-      if (this.state.locked) {
-        void this.lock();
+      const nextPwd = (data?.password ?? '').trim();
+      if (nextPwd) {
+        this.roomPassword = nextPwd;
+        this.state.locked = true;
       } else {
-        void this.unlock();
+        this.roomPassword = '';
+        this.state.locked = false;
       }
       void this.setMetadata({
         roomCode: this.state.roomCode,
         phase: this.state.phase,
-        players: this.state.players.size,
+        players: this.getActivePlayerCount(),
         locked: this.state.locked,
       });
     });
@@ -152,10 +154,26 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
     this.setSimulationInterval((dtMs) => this.update(dtMs / 1000), 1000 / 60);
   }
 
+  private getActivePlayerCount(): number {
+    return (Array.from(this.state.players.values()) as PlayerSchema[]).filter(
+      (p) => !p.isSpectator
+    ).length;
+  }
+
+  onAuth(_client: Client, options: { password?: string }): boolean {
+    if (this.state.locked && this.roomPassword) {
+      if ((options?.password ?? '').trim() !== this.roomPassword) {
+        throw new Error('Wrong or missing room password');
+      }
+    }
+    return true;
+  }
+
   onJoin(client: Client, options: { name?: string; classId?: VehicleClassId }): void {
-    const idx = this.state.players.size;
+    const activeCount = this.getActivePlayerCount();
+    const isSpectator = activeCount >= this.maxPlayers;
     const spawns = getSpawnPoints(21, 8);
-    const spawn = spawns[idx % spawns.length];
+    const spawn = spawns[activeCount % spawns.length];
     const classId =
       options?.classId && VEHICLE_CONFIGS[options.classId]
         ? options.classId
@@ -163,41 +181,52 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
 
     const player = new PlayerSchema();
     player.id = client.sessionId;
-    player.name = (options?.name || `Player-${idx + 1}`).slice(0, 14);
+    player.name = (options?.name || `Player-${activeCount + 1}`).slice(0, 14);
     player.classId = classId;
+    player.isSpectator = isSpectator;
+    player.ready = isSpectator;
     player.x = spawn.position.x;
     player.y = spawn.position.y;
     player.z = spawn.position.z;
-    player.alive = this.state.phase === 'warmup';
+    player.alive = !isSpectator && this.state.phase === 'warmup';
 
     if (!this.state.hostId) {
       this.state.hostId = client.sessionId;
     }
 
     this.state.players.set(client.sessionId, player);
-    const v = this.physics.createVehicle(
-      client.sessionId,
-      VEHICLE_CONFIGS[classId],
-      spawn.position,
-      spawn.yaw
-    );
-    this.vehicles.set(client.sessionId, v);
-    this.colliderToPlayerId.set(v.collider.handle, client.sessionId);
-    this.playerInputs.set(client.sessionId, { ...EMPTY_INPUT });
+    if (!isSpectator) {
+      const v = this.physics.createVehicle(
+        client.sessionId,
+        VEHICLE_CONFIGS[classId],
+        spawn.position,
+        spawn.yaw
+      );
+      this.vehicles.set(client.sessionId, v);
+      this.colliderToPlayerId.set(v.collider.handle, client.sessionId);
+      this.playerInputs.set(client.sessionId, { ...EMPTY_INPUT });
+    }
 
     void this.setMetadata({
       roomCode: this.state.roomCode,
       phase: this.state.phase,
-      players: this.state.players.size,
+      players: this.getActivePlayerCount(),
+      locked: this.state.locked,
     });
   }
 
   async onLeave(client: Client, code?: number): Promise<void> {
+    // If host leaves or disconnects, close the room for everyone
+    if (client.sessionId === this.state.hostId) {
+      this.broadcast('roomClosed', { reason: 'Room got closed by the host.' });
+      await this.disconnect();
+      return;
+    }
+
     const p = this.state.players.get(client.sessionId);
     if (p) p.connected = false;
 
     try {
-      // In warmup/ended or explicit leave (4000/1000), remove immediately from lobby
       const consented = code === 4000 || code === 1000;
       if (consented || this.state.phase !== 'playing') {
         throw new Error('remove-now');
@@ -213,14 +242,11 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
       }
       this.playerInputs.delete(client.sessionId);
       this.state.players.delete(client.sessionId);
-      if (this.state.hostId === client.sessionId) {
-        const nextHost = this.state.players.keys().next().value;
-        this.state.hostId = nextHost || '';
-      }
       void this.setMetadata({
         roomCode: this.state.roomCode,
         phase: this.state.phase,
-        players: this.state.players.size,
+        players: this.getActivePlayerCount(),
+        locked: this.state.locked,
       });
     }
   }
@@ -233,6 +259,11 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
     const spawns = getSpawnPoints(21, 8);
     let i = 0;
     this.state.players.forEach((p: PlayerSchema, id: string) => {
+      if (p.isSpectator) {
+        p.alive = false;
+        p.ready = true;
+        return;
+      }
       const spawn = spawns[i % spawns.length];
       i++;
       p.alive = true;
@@ -261,8 +292,8 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
     ];
     const spawns = getSpawnPoints(21, 8);
     let botNum = 1;
-    while (this.state.players.size < this.maxClients) {
-      const idx = this.state.players.size;
+    while (this.getActivePlayerCount() < this.maxPlayers) {
+      const idx = this.getActivePlayerCount();
       const botId = `bot-${botNum++}`;
       const classId = botClasses[(idx - 1) % botClasses.length];
       const spawn = spawns[idx % spawns.length];
