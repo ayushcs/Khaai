@@ -34,6 +34,11 @@ export class ArenaScene {
   private readonly sparks: SparkParticle[] = [];
   private readonly sparkGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
   private readonly sparkMat = new THREE.MeshBasicMaterial({ color: 0xffd32a });
+  private blimpGroup!: THREE.Group;
+  private blimpPropeller!: THREE.Group;
+  private blimpBannerPivot!: THREE.Group;
+  private blimpAngle = 0.4;
+  private blimpTime = 0;
 
   constructor() {
     this.scene = new THREE.Scene();
@@ -48,6 +53,7 @@ export class ArenaScene {
     const { mesh, data } = this.buildInstancedClouds();
     this.cloudsMesh = mesh;
     this.cloudData = data;
+    this.buildAirBlimp();
   }
 
   private setupLighting(): void {
@@ -399,6 +405,128 @@ export class ArenaScene {
     return { mesh, data };
   }
 
+  private buildAirBlimp(): void {
+    const group = new THREE.Group();
+
+    // Main airship hull (elongated along local +Z)
+    const hullGeo = new THREE.SphereGeometry(1, 24, 16);
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.45,
+      metalness: 0.08,
+    });
+    const hull = new THREE.Mesh(hullGeo, hullMat);
+    hull.scale.set(4.2, 4.2, 11.5);
+    hull.castShadow = true;
+    group.add(hull);
+
+    // Accent racing stripe ring around the hull
+    const stripeGeo = new THREE.CylinderGeometry(4.26, 4.26, 2.2, 24, 1, true);
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b35,
+      roughness: 0.5,
+      side: THREE.DoubleSide,
+    });
+    const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+    stripe.rotation.x = Math.PI / 2;
+    stripe.position.z = 1.8;
+    group.add(stripe);
+
+    // Nose cone accent
+    const noseGeo = new THREE.ConeGeometry(1.4, 2.4, 16);
+    const nose = new THREE.Mesh(noseGeo, stripeMat);
+    nose.rotation.x = Math.PI / 2;
+    nose.position.z = 11.2;
+    group.add(nose);
+
+    // Tail fins (vertical & horizontal)
+    const finMat = new THREE.MeshStandardMaterial({ color: 0xff6b35, roughness: 0.55 });
+    const vFinGeo = new THREE.BoxGeometry(0.28, 5.8, 3.6);
+    const vFin = new THREE.Mesh(vFinGeo, finMat);
+    vFin.position.set(0, 0, -9.2);
+    group.add(vFin);
+
+    const hFinGeo = new THREE.BoxGeometry(6.2, 0.28, 3.4);
+    const hFin = new THREE.Mesh(hFinGeo, finMat);
+    hFin.position.set(0, 0, -9.2);
+    group.add(hFin);
+
+    // Gondola cabin underneath the hull
+    const gondolaGeo = new THREE.BoxGeometry(2.2, 1.5, 5.2);
+    const gondolaMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.2 });
+    const gondola = new THREE.Mesh(gondolaGeo, gondolaMat);
+    gondola.position.set(0, -4.4, 0.5);
+    group.add(gondola);
+
+    // Rear propeller
+    const propGroup = new THREE.Group();
+    propGroup.position.set(0, 0, -11.6);
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.4, metalness: 0.3 });
+    const bladeGeo = new THREE.BoxGeometry(3.4, 0.36, 0.14);
+    const blade1 = new THREE.Mesh(bladeGeo, bladeMat);
+    const blade2 = new THREE.Mesh(bladeGeo, bladeMat);
+    blade2.rotation.z = Math.PI / 2;
+    propGroup.add(blade1, blade2);
+    group.add(propGroup);
+    this.blimpPropeller = propGroup;
+
+    // Dropped banner hanging underneath the blimp, facing inward toward the arena
+    const bannerPivot = new THREE.Group();
+    bannerPivot.position.set(0, -5.2, 0);
+
+    const ropeMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+    const ropeGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.4, 6);
+    const frontRope = new THREE.Mesh(ropeGeo, ropeMat);
+    frontRope.position.set(0, -1.7, 6.2);
+    const backRope = new THREE.Mesh(ropeGeo, ropeMat);
+    backRope.position.set(0, -1.7, -6.2);
+    bannerPivot.add(frontRope, backRope);
+
+    const crossbarGeo = new THREE.CylinderGeometry(0.14, 0.14, 16.6, 8);
+    const crossbarMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+    const crossbar = new THREE.Mesh(crossbarGeo, crossbarMat);
+    crossbar.rotation.x = Math.PI / 2;
+    crossbar.position.set(0, -3.4, 0);
+    bannerPivot.add(crossbar);
+
+    const bannerWidth = 16;
+    const bannerHeight = 8.5;
+    const bannerGeo = new THREE.PlaneGeometry(bannerWidth, bannerHeight);
+    const bannerMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      roughness: 0.65,
+      metalness: 0.04,
+      emissive: new THREE.Color(0x222222),
+    });
+
+    const texLoader = new THREE.TextureLoader();
+    texLoader.load(`${import.meta.env.BASE_URL}images/createrBanner.jpeg`, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      bannerMat.map = tex;
+      bannerMat.emissiveMap = tex;
+      bannerMat.emissive.setHex(0x3a3a3a);
+      bannerMat.needsUpdate = true;
+      const img = tex.image as { width?: number; height?: number } | undefined;
+      if (img?.width && img?.height) {
+        const aspect = img.width / img.height;
+        bannerMesh.scale.set(1, (bannerWidth / aspect) / bannerHeight, 1);
+      }
+    });
+
+    const bannerMesh = new THREE.Mesh(bannerGeo, bannerMat);
+    // Rotate into local YZ plane so the banner faces radially toward/away from the arena
+    bannerMesh.rotation.y = Math.PI / 2;
+    bannerMesh.position.set(0, -3.4 - bannerHeight / 2, 0);
+    bannerPivot.add(bannerMesh);
+
+    group.add(bannerPivot);
+    this.blimpBannerPivot = bannerPivot;
+
+    this.blimpGroup = group;
+    this.scene.add(group);
+  }
+
   update(dt: number): void {
     // Gently orbit clouds around the canyon, never intersecting the arena
     for (let i = 0; i < this.cloudData.length; i++) {
@@ -416,6 +544,20 @@ export class ArenaScene {
       this.cloudsMesh.setMatrixAt(i, this.dummy.matrix);
     }
     this.cloudsMesh.instanceMatrix.needsUpdate = true;
+
+    // Orbit the sky air blimp and sway its dropped creator banner
+    this.blimpTime += dt;
+    this.blimpAngle += 0.11 * dt;
+    const blimpRadius = 56;
+    const bx = Math.cos(this.blimpAngle) * blimpRadius;
+    const bz = Math.sin(this.blimpAngle) * blimpRadius;
+    const by = 32 + Math.sin(this.blimpTime * 0.9) * 1.1;
+    this.blimpGroup.position.set(bx, by, bz);
+    // Orient local +Z along the orbit tangent (-sin, cos)
+    this.blimpGroup.rotation.y = Math.atan2(-Math.sin(this.blimpAngle), Math.cos(this.blimpAngle));
+    this.blimpPropeller.rotation.z += dt * 16;
+    this.blimpBannerPivot.rotation.z = Math.sin(this.blimpTime * 2.1) * 0.06;
+    this.blimpBannerPivot.rotation.x = Math.cos(this.blimpTime * 1.5) * 0.03;
 
     // Update impact sparks
     for (let i = this.sparks.length - 1; i >= 0; i--) {
