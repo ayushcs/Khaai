@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>KHAAI! — Last Vehicle Standing</title>
+    <script type="module" crossorigin src="/Khaai/assets/index-CcL8p0SE.js"></script>
+    <link rel="stylesheet" crossorigin href="/Khaai/assets/index-DejPj1CM.css">
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Main Menu Overlay (over live 3D arena) -->
+      <div id="menu-overlay" class="menu-overlay">
+        <div class="menu-card">
+          <div class="menu-logo">KHAAI!</div>
+          <div class="menu-sub">LAST VEHICLE STANDING</div>
+          <div class="menu-buttons">
+            <button id="menu-mp-btn" class="menu-btn primary" type="button">🌐 PLAY MULTIPLAYER</button>
+            <button id="menu-play-btn" class="menu-btn" type="button">🤖 SOLO VS BOTS</button>
+            <button id="menu-garage-btn" class="menu-btn" type="button">🚗 VEHICLE GARAGE</button>
+            <button id="menu-howto-btn" class="menu-btn" type="button">❓ HOW TO PLAY</button>
+            <button id="menu-settings-btn" class="menu-btn" type="button">⚙️ SETTINGS</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="hud-overlay" class="hidden">
+        <div class="hud-top-left">
+          <div class="brand-row">
+            <div class="brand-badge">KHAAI!</div>
+            <button id="mute-btn" class="mute-btn" type="button" title="Toggle Audio (M)">🔊</button>
+            <button id="hud-settings-btn" class="mute-btn" type="button" title="Settings">⚙️</button>
+          </div>
+          <div class="controls-hint">
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows: Drive &amp; Brake/Rev</span>
+            <span><kbd>SHIFT</kbd>: Drift &nbsp;|&nbsp; <kbd>SPACE</kbd>: Nitro</span>
+            <span><kbd>E</kbd>: Horn &nbsp;|&nbsp; <kbd>M</kbd>: Mute &nbsp;|&nbsp; <kbd>ENTER</kbd>: Ready</span>
+          </div>
+        </div>
+
+        <div class="hud-top-center">
+          <div class="top-stats-row">
+            <button class="room-pill hidden" id="room-code-pill" type="button" title="Click to copy invite link">📋 INVITE: ------</button>
+            <button class="room-lock-btn hidden" id="lock-room-btn" type="button" title="Lock/Unlock Room (Host only)">🔓 OPEN</button>
+            <button class="room-lock-btn hidden" id="fill-bots-btn" type="button" title="Fill remaining slots with bots when match starts (Host only)">🤖 BOTS: OFF</button>
+            <button class="exit-room-btn hidden" id="exit-room-btn" type="button" title="Exit to Main Menu">🚪 EXIT</button>
+            <div class="alive-pill" id="alive-count">ALIVE: 8 / 8</div>
+            <div class="timer-pill" id="match-timer">02:00</div>
+          </div>
+          <div class="phase-pill" id="phase-status">WARM-UP — DRIVE &amp; BUMP!</div>
+          <div id="lobby-players-list" class="lobby-players-list hidden"></div>
+          <div id="event-banner" class="event-banner hidden"></div>
+          <div class="action-row" id="warmup-actions">
+            <button id="garage-btn" class="garage-btn" type="button">🚗 SELECT CAR</button>
+            <button id="ready-btn" class="ready-btn" type="button">READY TO BATTLE!</button>
+          </div>
+        </div>
+
+        <div class="hud-top-right">
+          <div id="kill-feed" class="kill-feed"></div>
+        </div>
+
+        <div id="powerup-toast" class="powerup-toast hidden"></div>
+
+        <div class="hud-bottom-right">
+          <div class="speedo-card">
+            <div class="speedo-value" id="hud-speed">0</div>
+            <div class="speedo-unit">KM/H</div>
+            <div class="nitro-bar-wrap">
+              <div class="nitro-bar-fill" id="hud-nitro"></div>
+            </div>
+            <div class="nitro-label">NITRO</div>
+          </div>
+        </div>
+
+        <!-- Mobile Touch Controls -->
+        <div id="mobile-controls" class="mobile-controls hidden">
+          <div class="mobile-left">
+            <button id="btn-left" class="touch-btn steer" type="button">◀</button>
+            <button id="btn-right" class="touch-btn steer" type="button">▶</button>
+          </div>
+          <div class="mobile-right">
+            <div class="mobile-row">
+              <button id="btn-horn" class="touch-btn small" type="button">📣</button>
+              <button id="btn-drift" class="touch-btn small" type="button">DRIFT</button>
+              <button id="btn-nitro" class="touch-btn nitro" type="button">NITRO</button>
+            </div>
+            <div class="mobile-row">
+              <button id="btn-brake" class="touch-btn brake" type="button">BRAKE<br />/ REV</button>
+              <button id="btn-gas" class="touch-btn gas" type="button">GAS</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Huge Global Countdown (3, 2, 1, BEGIN!) -->
+        <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
+
+        <!-- Elimination / Spectator Notice -->
+        <div id="fall-banner" class="fall-banner hidden">
+          YOU GOT SLAMMED! SPECTATING...
+        </div>
+
+        <!-- Winner / Rematch Modal -->
+        <div id="winner-overlay" class="winner-overlay hidden">
+          <div class="winner-card">
+            <div class="winner-crown">🏆</div>
+            <div class="winner-title" id="winner-name">PLAYER WINS!</div>
+            <div class="winner-sub" id="winner-sub">LAST VEHICLE STANDING</div>
+            <div class="winner-stats" id="winner-stats">Rank: #1 &nbsp;|&nbsp; KOs: 0</div>
+            <button id="rematch-btn" class="rematch-btn" type="button">PLAY AGAIN</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Multiplayer Create / Join Room Modal -->
+      <div id="mp-overlay" class="garage-overlay hidden">
+        <div class="garage-modal small-modal">
+          <div class="garage-header">
+            <h2>MULTIPLAYER LOBBY</h2>
+            <button id="mp-close-btn" class="garage-close-btn" type="button">✕</button>
+          </div>
+          <div class="mp-section">
+            <label class="mp-label">Your Nickname</label>
+            <input id="mp-name-input" class="mp-input" type="text" maxlength="14" value="Driver" placeholder="Enter nickname" />
+          </div>
+          <div class="mp-actions">
+            <button id="mp-create-btn" class="menu-btn primary" type="button">➕ CREATE ROOM (8 MAX)</button>
+          </div>
+          <div class="mp-join-row">
+            <input id="mp-code-input" class="mp-input" type="text" maxlength="8" placeholder="ROOM CODE" />
+            <input id="mp-password-input" class="mp-input" type="text" maxlength="20" placeholder="PASSWORD (if locked)" />
+            <button id="mp-join-btn" class="menu-btn" type="button">JOIN</button>
+          </div>
+          <div class="mp-rooms-header">
+            <span>OPEN ROOMS</span>
+            <button id="mp-refresh-btn" class="mp-refresh-btn" type="button">↻ Refresh</button>
+          </div>
+          <div id="mp-rooms-list" class="mp-rooms-list"></div>
+          <div id="mp-error" class="mp-error hidden"></div>
+        </div>
+      </div>
+
+      <!-- Garage / Vehicle Selection Modal -->
+      <div id="garage-overlay" class="garage-overlay hidden">
+        <div class="garage-modal">
+          <div class="garage-header">
+            <h2>CHOOSE YOUR RIDE</h2>
+            <button id="garage-close-btn" class="garage-close-btn" type="button">✕</button>
+          </div>
+          <div id="garage-grid" class="garage-grid"></div>
+        </div>
+      </div>
+
+      <!-- How to Play Modal -->
+      <div id="howto-overlay" class="garage-overlay hidden">
+        <div class="garage-modal small-modal">
+          <div class="garage-header">
+            <h2>HOW TO PLAY</h2>
+            <button id="howto-close-btn" class="garage-close-btn" type="button">✕</button>
+          </div>
+          <ul class="howto-list">
+            <li><strong>Objective:</strong> Ram opponents off the floating platform into the KHAAI! Last vehicle standing wins.</li>
+            <li><strong>Warm-up:</strong> Tall barriers keep everyone safe while you test-drive. Hit <strong>READY TO BATTLE!</strong> to respawn and start the 3-2-1 countdown.</li>
+            <li><strong>Controls:</strong> <kbd>WASD</kbd>/Arrows to Drive &amp; Brake, <kbd>SHIFT</kbd> to Drift, <kbd>SPACE</kbd> for Nitro, <kbd>E</kbd> for Horn.</li>
+            <li><strong>Power-Ups &amp; Events:</strong> Grab floating orbs for Shields, Giant Bumpers, Shockwaves &amp; more. Watch out for shrinking edges and random arena events!</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Settings Modal -->
+      <div id="settings-overlay" class="garage-overlay hidden">
+        <div class="garage-modal small-modal">
+          <div class="garage-header">
+            <h2>SETTINGS</h2>
+            <button id="settings-close-btn" class="garage-close-btn" type="button">✕</button>
+          </div>
+          <div class="settings-list">
+            <label class="setting-row">
+              <span>Camera Sensitivity</span>
+              <input id="setting-sens" type="range" min="0.5" max="1.8" step="0.1" value="1.0" />
+            </label>
+            <label class="setting-row">
+              <span>Graphics Quality</span>
+              <select id="setting-quality">
+                <option value="high" selected>High (Shadows + AA)</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low (Performance)</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Mobile Touch Controls</span>
+              <input id="setting-touch" type="checkbox" />
+            </label>
+            <label class="setting-row">
+              <span>Mute Audio</span>
+              <input id="setting-mute" type="checkbox" />
+            </label>
+          </div>
+        </div>
+      </div>
+      <!-- Mobile Portrait -> Rotate to Landscape Prompt -->
+      <div id="rotate-overlay" class="rotate-overlay">
+        <div class="rotate-icon">📱↻</div>
+        <div class="rotate-text">ROTATE TO LANDSCAPE</div>
+        <div class="rotate-sub">KHAAI! plays best in landscape mode</div>
+      </div>
+    </div>
+
+  </body>
+</html>
