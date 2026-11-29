@@ -2,10 +2,8 @@ node_modules/
 dist/
 client/dist/
 server/dist/
-shared/dist/
 .env
-.env.*
-!.env.example
+.env.local
+.env.production
 *.log
 .DS_Store
-Thumbs.db
