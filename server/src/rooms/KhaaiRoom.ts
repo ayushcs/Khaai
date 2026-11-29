@@ -23,13 +23,15 @@ const EMPTY_INPUT: InputState = {
   horn: false,
 };
 
-export class KhaaiRoom extends Room<KhaaiRoomState> {
-  maxClients = 8;
+export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
+  maxClients = 16; // Up to 8 active players + spectators
+  private readonly maxPlayers = 8;
+  private roomPassword = '';
 
   private physics!: ServerPhysics;
   private readonly vehicles = new Map<string, ServerVehicleBody>();
   private readonly colliderToPlayerId = new Map<number, string>();
-  private readonly inputs = new Map<string, InputState>();
+  private readonly playerInputs = new Map<string, InputState>();
   private readonly collisionCooldowns = new Map<string, number>();
 
   private tickAccumulator = 0;
@@ -63,7 +65,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
 
     this.onMessage('input', (client, data: InputState) => {
       if (!data || typeof data.throttle !== 'number') return;
-      this.inputs.set(client.sessionId, {
+      this.playerInputs.set(client.sessionId, {
         throttle: Math.max(-1, Math.min(1, data.throttle)),
         steer: Math.max(-1, Math.min(1, data.steer)),
         drift: Boolean(data.drift),
@@ -100,16 +102,50 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
       if (!p) return;
       p.ready = data?.ready !== undefined ? data.ready : !p.ready;
 
-      const allPlayers = Array.from(this.state.players.values());
+      const allPlayers = (Array.from(this.state.players.values()) as PlayerSchema[]).filter(
+        (pl) => !pl.isBot
+      );
       const allReady = allPlayers.length >= 1 && allPlayers.every((pl) => pl.ready);
       if (allReady) {
         this.startCountdown();
       }
     });
 
+    this.onMessage('toggleFillBots', (client) => {
+      if (client.sessionId !== this.state.hostId || this.state.phase !== 'warmup') return;
+      this.state.fillBots = !this.state.fillBots;
+    });
+
     this.onMessage('rematch', () => {
       if (this.state.phase === 'ended' || this.state.phase === 'playing') {
         this.resetToWarmup();
+      }
+    });
+
+    this.onMessage('toggleLock', (client) => {
+      if (client.sessionId !== this.state.hostId) return;
+      this.state.locked = !this.state.locked;
+      if (this.state.locked) {
+        void this.lock();
+      } else {
+        void this.unlock();
+      }
+      void this.setMetadata({
+        roomCode: this.state.roomCode,
+        phase: this.state.phase,
+        players: this.state.players.size,
+        locked: this.state.locked,
+      });
+    });
+
+    this.onMessage('kick', (client, data: { targetId?: string }) => {
+      if (client.sessionId !== this.state.hostId) return;
+      const targetId = data?.targetId;
+      if (!targetId || targetId === client.sessionId) return;
+      const targetClient = this.clients.find((c) => c.sessionId === targetId);
+      if (targetClient) {
+        targetClient.send('kicked', { reason: 'Kicked by host' });
+        targetClient.leave(4000);
       }
     });
 
@@ -147,7 +183,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
     );
     this.vehicles.set(client.sessionId, v);
     this.colliderToPlayerId.set(v.collider.handle, client.sessionId);
-    this.inputs.set(client.sessionId, { ...EMPTY_INPUT });
+    this.playerInputs.set(client.sessionId, { ...EMPTY_INPUT });
 
     void this.setMetadata({
       roomCode: this.state.roomCode,
@@ -156,13 +192,17 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
     });
   }
 
-  async onLeave(client: Client, consented: boolean): Promise<void> {
+  async onLeave(client: Client, code?: number): Promise<void> {
     const p = this.state.players.get(client.sessionId);
     if (p) p.connected = false;
 
     try {
-      if (consented) throw new Error('consented');
-      await this.allowReconnection(client, 15);
+      // In warmup/ended or explicit leave (4000/1000), remove immediately from lobby
+      const consented = code === 4000 || code === 1000;
+      if (consented || this.state.phase !== 'playing') {
+        throw new Error('remove-now');
+      }
+      await this.allowReconnection(client, 8);
       if (p) p.connected = true;
     } catch {
       const v = this.vehicles.get(client.sessionId);
@@ -171,7 +211,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
         this.physics.removeVehicle(v);
         this.vehicles.delete(client.sessionId);
       }
-      this.inputs.delete(client.sessionId);
+      this.playerInputs.delete(client.sessionId);
       this.state.players.delete(client.sessionId);
       if (this.state.hostId === client.sessionId) {
         const nextHost = this.state.players.keys().next().value;
@@ -192,7 +232,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
   private respawnAllToRing(): void {
     const spawns = getSpawnPoints(21, 8);
     let i = 0;
-    this.state.players.forEach((p, id) => {
+    this.state.players.forEach((p: PlayerSchema, id: string) => {
       const spawn = spawns[i % spawns.length];
       i++;
       p.alive = true;
@@ -208,7 +248,114 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
     this.collisionCooldowns.clear();
   }
 
+  private spawnRemainingBots(): void {
+    if (!this.state.fillBots) return;
+    const botClasses: VehicleClassId[] = [
+      'monster_truck',
+      'sports_car',
+      'indian_truck',
+      'hatchback',
+      'sports_car',
+      'monster_truck',
+      'indian_truck',
+    ];
+    const spawns = getSpawnPoints(21, 8);
+    let botNum = 1;
+    while (this.state.players.size < this.maxClients) {
+      const idx = this.state.players.size;
+      const botId = `bot-${botNum++}`;
+      const classId = botClasses[(idx - 1) % botClasses.length];
+      const spawn = spawns[idx % spawns.length];
+
+      const bot = new PlayerSchema();
+      bot.id = botId;
+      bot.name = `BOT-${botNum - 1}`;
+      bot.classId = classId;
+      bot.isBot = true;
+      bot.ready = true;
+      bot.alive = true;
+      bot.x = spawn.position.x;
+      bot.y = spawn.position.y;
+      bot.z = spawn.position.z;
+      this.state.players.set(botId, bot);
+
+      const v = this.physics.createVehicle(botId, VEHICLE_CONFIGS[classId], spawn.position, spawn.yaw);
+      this.vehicles.set(botId, v);
+      this.colliderToPlayerId.set(v.collider.handle, botId);
+      this.playerInputs.set(botId, { ...EMPTY_INPUT });
+    }
+  }
+
+  private removeBots(): void {
+    const botIds: string[] = [];
+    this.state.players.forEach((p: PlayerSchema, id: string) => {
+      if (p.isBot) botIds.push(id);
+    });
+    for (const id of botIds) {
+      const v = this.vehicles.get(id);
+      if (v) {
+        this.colliderToPlayerId.delete(v.collider.handle);
+        this.physics.removeVehicle(v);
+        this.vehicles.delete(id);
+      }
+      this.playerInputs.delete(id);
+      this.state.players.delete(id);
+    }
+  }
+
+  private computeBotInput(botId: string, v: ServerVehicleBody): InputState {
+    const pos = v.body.translation();
+    const r = v.body.rotation();
+    const fxRaw = 2 * (r.x * r.z + r.w * r.y);
+    const fzRaw = 1 - 2 * (r.x * r.x + r.y * r.y);
+    const fLen = Math.hypot(fxRaw, fzRaw) || 1;
+    const fx = fxRaw / fLen;
+    const fz = fzRaw / fLen;
+
+    const safeLimit = (ARENA_CONFIG.size * this.state.arenaScale) * 0.5 - 7.5;
+    let tx = 0;
+    let tz = 0;
+    let wantsNitro = false;
+
+    if (Math.abs(pos.x) > safeLimit || Math.abs(pos.z) > safeLimit) {
+      tx = 0;
+      tz = 0;
+    } else {
+      let bestDist = Infinity;
+      this.vehicles.forEach((other, otherId) => {
+        if (otherId === botId || !this.state.players.get(otherId)?.alive) return;
+        const op = other.body.translation();
+        if (op.y < -3) return;
+        const d = Math.hypot(op.x - pos.x, op.z - pos.z);
+        if (d < bestDist) {
+          bestDist = d;
+          tx = op.x;
+          tz = op.z;
+        }
+      });
+      wantsNitro = bestDist > 8 && bestDist < 24 && v.nitroFuel > 35;
+    }
+
+    const dx = tx - pos.x;
+    const dz = tz - pos.z;
+    const dLen = Math.hypot(dx, dz) || 1;
+    const ndx = dx / dLen;
+    const ndz = dz / dLen;
+    const crossY = fz * ndx - fx * ndz;
+    const dot = fx * ndx + fz * ndz;
+
+    return {
+      throttle: dot < -0.5 ? 0.55 : 1,
+      steer: Math.max(-1, Math.min(1, crossY * 2.4)),
+      drift: Math.abs(crossY) > 0.75,
+      nitro: wantsNitro && dot > 0.75,
+      horn: false,
+    };
+  }
+
   private startCountdown(): void {
+    this.removeBots();
+    this.spawnRemainingBots();
     this.respawnAllToRing();
     this.state.matchTimeLeft = 120;
     this.state.arenaScale = 1.0;
@@ -225,6 +372,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
   }
 
   private resetToWarmup(): void {
+    this.removeBots();
     this.respawnAllToRing();
     this.state.matchTimeLeft = 120;
     this.state.arenaScale = 1.0;
@@ -428,7 +576,12 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
       this.vehicles.forEach((v, id) => {
         const p = this.state.players.get(id);
         if (!p?.alive) return;
-        const inp = allowDrive ? (this.inputs.get(id) ?? EMPTY_INPUT) : EMPTY_INPUT;
+        const inp = !allowDrive
+          ? EMPTY_INPUT
+          : p.isBot
+            ? this.computeBotInput(id, v)
+            : (this.playerInputs.get(id) ?? EMPTY_INPUT);
+        if (p.isBot) this.playerInputs.set(id, inp);
         this.physics.stepVehicle(v, inp, fixedDt);
       });
       this.physics.step(this.handleCollision);
@@ -444,7 +597,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
       if (this.state.phase === 'playing') {
         const pos = v.body.translation();
         // Pickup check
-        this.state.powerups.forEach((pu, puId) => {
+        this.state.powerups.forEach((pu: PowerUpSchema, puId: string) => {
           if (pos.y > -2 && Math.hypot(pu.x - pos.x, pu.z - pos.z) < 2.6) {
             this.applyPowerUp(id, v, pu.type as PowerUpType);
             this.state.powerups.delete(puId);
@@ -495,7 +648,8 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
   }
 
   private eliminatePlayer(id: string, p: PlayerSchema, v: ServerVehicleBody): void {
-    const aliveBefore = Array.from(this.state.players.values()).filter((x) => x.alive).length;
+    const allPlayers = Array.from(this.state.players.values()) as PlayerSchema[];
+    const aliveBefore = allPlayers.filter((x) => x.alive).length;
     p.alive = false;
     p.rank = aliveBefore;
 
@@ -511,7 +665,9 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
       killerName: killer?.name ?? null,
     });
 
-    const aliveNow = Array.from(this.state.players.values()).filter((x) => x.alive);
+    const aliveNow = (Array.from(this.state.players.values()) as PlayerSchema[]).filter(
+      (x) => x.alive
+    );
     if (this.state.players.size >= 2 && aliveNow.length <= 1 && this.state.phase === 'playing') {
       this.state.phase = 'ended';
       this.clearArenaEvent();
@@ -529,7 +685,7 @@ export class KhaaiRoom extends Room<KhaaiRoomState> {
     const pos = v.body.translation();
     const rot = v.body.rotation();
     const lv = v.body.linvel();
-    const inp = this.inputs.get(p.id) ?? EMPTY_INPUT;
+    const inp = this.playerInputs.get(p.id) ?? EMPTY_INPUT;
 
     p.x = pos.x;
     p.y = pos.y;

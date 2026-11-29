@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@colyseus/sdk": "^0.18.10",
     "@dimforge/rapier3d-compat": "^0.14.0",
     "@khaai/shared": "*",
     "@types/howler": "^2.2.13",

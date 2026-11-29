@@ -804,13 +804,49 @@ body.mobile-controls-on .powerup-toast {
   background: rgba(15, 18, 30, 0.85);
   border: 2px solid #a55eea;
   color: #fff;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 900;
-  letter-spacing: 1.2px;
+  letter-spacing: 0.8px;
   padding: 6px 14px;
   border-radius: 999px;
   pointer-events: auto;
   cursor: pointer;
+}
+
+.room-lock-btn,
+.exit-room-btn {
+  background: rgba(15, 18, 30, 0.85);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 999px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.room-lock-btn.locked {
+  border-color: #ffa502;
+  color: #ffa502;
+}
+
+.exit-room-btn {
+  border-color: #ff4757;
+  color: #ff6b81;
+}
+
+.kick-chip-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(255, 71, 87, 0.85);
+  border: none;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 999px;
 }
 
 .lobby-players-list {

@@ -1,4 +1,4 @@
-import { Client, type Room } from 'colyseus.js';
+import { Client, type Room } from '@colyseus/sdk';
 import type { InputState, VehicleClassId } from '@khaai/shared';
 import { FirebaseService } from './FirebaseService.js';
 
@@ -8,16 +8,21 @@ export interface AvailableRoomInfo {
   players: number;
   maxClients: number;
   phase: string;
+  locked?: boolean;
 }
 
 export class MultiplayerClient {
   private readonly client: Client;
+  private readonly httpBaseUrl: string;
   public readonly firebase = new FirebaseService();
   public room: Room | null = null;
 
   constructor() {
-    const defaultUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname}:2567`;
-    const serverUrl = (import.meta.env.VITE_SERVER_URL as string | undefined) || defaultUrl;
+    const isHttps = window.location.protocol === 'https:';
+    const host = window.location.hostname;
+    const defaultWs = `${isHttps ? 'wss' : 'ws'}://${host}:2567`;
+    const serverUrl = (import.meta.env.VITE_SERVER_URL as string | undefined) || defaultWs;
+    this.httpBaseUrl = serverUrl.replace(/^ws(s?):\/\//, 'http$1://');
     this.client = new Client(serverUrl);
   }
 
@@ -75,14 +80,9 @@ export class MultiplayerClient {
   }
 
   async listRooms(): Promise<AvailableRoomInfo[]> {
-    const rooms = await this.client.getAvailableRooms('khaai');
-    return rooms.map((r) => ({
-      roomId: r.roomId,
-      roomCode: (r.metadata?.roomCode as string) || r.roomId.slice(0, 6).toUpperCase(),
-      players: r.clients,
-      maxClients: r.maxClients,
-      phase: (r.metadata?.phase as string) || 'warmup',
-    }));
+    const res = await fetch(`${this.httpBaseUrl}/api/rooms`);
+    if (!res.ok) return [];
+    return (await res.json()) as AvailableRoomInfo[];
   }
 
   sendInput(input: InputState): void {
@@ -99,6 +99,18 @@ export class MultiplayerClient {
 
   sendRematch(): void {
     this.room?.send('rematch');
+  }
+
+  sendToggleLock(): void {
+    this.room?.send('toggleLock');
+  }
+
+  sendToggleFillBots(): void {
+    this.room?.send('toggleFillBots');
+  }
+
+  sendKick(targetId: string): void {
+    this.room?.send('kick', { targetId });
   }
 
   async leave(): Promise<void> {

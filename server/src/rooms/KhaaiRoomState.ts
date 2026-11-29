@@ -7,6 +7,8 @@ export class PlayerSchema extends Schema {
   @type('boolean') ready = false;
   @type('boolean') alive = true;
   @type('boolean') connected = true;
+  @type('boolean') isBot = false;
+  @type('boolean') isSpectator = false;
   @type('number') kills = 0;
   @type('number') rank = 1;
 
@@ -38,6 +40,8 @@ export class PowerUpSchema extends Schema {
 export class KhaaiRoomState extends Schema {
   @type('string') roomCode = '';
   @type('string') hostId = '';
+  @type('boolean') locked = false;
+  @type('boolean') fillBots = false;
   @type('string') phase = 'warmup'; // 'warmup' | 'countdown' | 'playing' | 'ended'
   @type('string') countdownLabel = '';
   @type('number') matchTimeLeft = 120;

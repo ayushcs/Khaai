@@ -43,7 +43,10 @@
 
         <div class="hud-top-center">
           <div class="top-stats-row">
-            <div class="room-pill hidden" id="room-code-pill">ROOM: ------</div>
+            <button class="room-pill hidden" id="room-code-pill" type="button" title="Click to copy invite link">📋 INVITE: ------</button>
+            <button class="room-lock-btn hidden" id="lock-room-btn" type="button" title="Lock/Unlock Room (Host only)">🔓 OPEN</button>
+            <button class="room-lock-btn hidden" id="fill-bots-btn" type="button" title="Fill remaining slots with bots when match starts (Host only)">🤖 BOTS: OFF</button>
+            <button class="exit-room-btn hidden" id="exit-room-btn" type="button" title="Exit to Main Menu">🚪 EXIT</button>
             <div class="alive-pill" id="alive-count">ALIVE: 8 / 8</div>
             <div class="timer-pill" id="match-timer">02:00</div>
           </div>
