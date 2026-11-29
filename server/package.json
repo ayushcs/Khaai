@@ -1,0 +1,25 @@
+{
+  "name": "@khaai/server",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@colyseus/schema": "^5.0.52",
+    "@colyseus/ws-transport": "^0.18.5",
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "@khaai/shared": "*",
+    "colyseus": "^0.18.12",
+    "cors": "^2.8.6",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

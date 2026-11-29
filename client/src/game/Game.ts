@@ -1,0 +1,1332 @@
+import * as THREE from 'three';
+import {
+  ARENA_CONFIG,
+  DEFAULT_VEHICLE_ID,
+  POWERUP_DEFS,
+  VEHICLE_CONFIGS,
+  getSpawnPoints,
+  type InputState,
+  type MatchPhase,
+  type PowerUpType,
+  type VehicleClassId,
+} from '@khaai/shared';
+import { AssetLoader } from '../assets/AssetLoader.js';
+import { AudioManager } from '../audio/AudioManager.js';
+import { ArenaScene } from './ArenaScene.js';
+import { BotAI } from './BotAI.js';
+import { ChaseCamera } from './ChaseCamera.js';
+import { InputManager } from './InputManager.js';
+import { MobileControls } from './MobileControls.js';
+import { MultiplayerClient } from '../network/MultiplayerClient.js';
+import { PhysicsWorld } from './PhysicsWorld.js';
+import { PowerUpManager } from './PowerUpManager.js';
+import { VehicleController } from './VehicleController.js';
+import { VehicleVisual } from './VehicleVisual.js';
+
+type ArenaEventType = 'earthquake' | 'slippery_floor' | 'low_gravity' | 'wind_gusts';
+
+interface VehicleActor {
+  id: string;
+  name: string;
+  isPlayer: boolean;
+  classId: VehicleClassId;
+  controller: VehicleController;
+  visual: VehicleVisual;
+  ai?: BotAI;
+  alive: boolean;
+}
+
+interface RemoteActorView {
+  id: string;
+  name: string;
+  classId: VehicleClassId;
+  visual: VehicleVisual;
+  targetPos: THREE.Vector3;
+  targetQuat: THREE.Quaternion;
+  initialized: boolean;
+}
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly arenaScene: ArenaScene;
+  private readonly chaseCamera: ChaseCamera;
+  private readonly input: InputManager;
+  private readonly mobileControls: MobileControls;
+  private readonly audio: AudioManager;
+  private readonly physics: PhysicsWorld;
+  private readonly powerUps: PowerUpManager;
+  private readonly mp = new MultiplayerClient();
+  private readonly assetLoader = new AssetLoader();
+
+  private readonly actors: VehicleActor[] = [];
+  private readonly remoteViews = new Map<string, RemoteActorView>();
+  private readonly colliderToActor = new Map<number, VehicleActor>();
+  private readonly collisionCooldowns = new Map<string, number>();
+
+  // UI elements
+  private readonly menuOverlay = document.getElementById('menu-overlay')!;
+  private readonly hudOverlay = document.getElementById('hud-overlay')!;
+  private readonly roomCodePill = document.getElementById('room-code-pill')!;
+  private readonly lobbyPlayersListEl = document.getElementById('lobby-players-list')!;
+  private readonly mpOverlay = document.getElementById('mp-overlay')!;
+  private readonly mpNameInput = document.getElementById('mp-name-input') as HTMLInputElement;
+  private readonly mpCodeInput = document.getElementById('mp-code-input') as HTMLInputElement;
+  private readonly mpRoomsList = document.getElementById('mp-rooms-list')!;
+  private readonly mpErrorEl = document.getElementById('mp-error')!;
+  private readonly hudSpeed = document.getElementById('hud-speed')!;
+  private readonly hudNitro = document.getElementById('hud-nitro')!;
+  private readonly aliveCountEl = document.getElementById('alive-count')!;
+  private readonly matchTimerEl = document.getElementById('match-timer')!;
+  private readonly phaseStatusEl = document.getElementById('phase-status')!;
+  private readonly eventBannerEl = document.getElementById('event-banner')!;
+  private readonly powerupToastEl = document.getElementById('powerup-toast')!;
+  private readonly warmupActionsEl = document.getElementById('warmup-actions')!;
+  private readonly garageBtn = document.getElementById('garage-btn')!;
+  private readonly readyBtn = document.getElementById('ready-btn')!;
+  private readonly killFeedEl = document.getElementById('kill-feed')!;
+  private readonly countdownEl = document.getElementById('countdown-overlay')!;
+  private readonly fallBanner = document.getElementById('fall-banner')!;
+  private readonly garageOverlay = document.getElementById('garage-overlay')!;
+  private readonly garageGrid = document.getElementById('garage-grid')!;
+  private readonly garageCloseBtn = document.getElementById('garage-close-btn')!;
+  private readonly howtoOverlay = document.getElementById('howto-overlay')!;
+  private readonly settingsOverlay = document.getElementById('settings-overlay')!;
+  private readonly winnerOverlay = document.getElementById('winner-overlay')!;
+  private readonly winnerNameEl = document.getElementById('winner-name')!;
+  private readonly winnerStatsEl = document.getElementById('winner-stats')!;
+  private readonly rematchBtn = document.getElementById('rematch-btn')!;
+  private readonly muteBtn = document.getElementById('mute-btn')!;
+
+  private selectedVehicleId: VehicleClassId = DEFAULT_VEHICLE_ID;
+  private isMultiplayer = false;
+  private matchPhase: MatchPhase = 'warmup';
+  private inMenu = true;
+  private countdownTimer = 0;
+  private lastCountdownStep = '';
+  private beginBannerTimer = 0;
+  private spectatorAngle = 0;
+
+  // Match timer, shrinking & arena events
+  private matchTimeLeft = 120;
+  private arenaScale = 1.0;
+  private eventCooldown = 16;
+  private pendingEvent: ArenaEventType | null = null;
+  private pendingEventWarnTimer = 0;
+  private activeEvent: ArenaEventType | null = null;
+  private activeEventTimer = 0;
+  private windDirX = 1;
+  private windDirZ = 0;
+  private toastTimer = 0;
+
+  // Player match stats
+  private playerKills = 0;
+  private playerRank = 1;
+
+  private rafId = 0;
+  private lastTime = 0;
+  private accumulator = 0;
+
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
+
+  private constructor(canvas: HTMLCanvasElement, physics: PhysicsWorld) {
+    this.physics = physics;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+
+    this.arenaScene = new ArenaScene();
+    this.chaseCamera = new ChaseCamera(window.innerWidth / window.innerHeight);
+    this.input = new InputManager();
+    this.mobileControls = new MobileControls();
+    this.audio = new AudioManager();
+    this.powerUps = new PowerUpManager(this.arenaScene.scene);
+
+    this.spawnAllActors();
+    this.renderGarageCards();
+    this.bindUiEvents();
+  }
+
+  static async create(canvas: HTMLCanvasElement): Promise<Game> {
+    const physics = await PhysicsWorld.create();
+    const game = new Game(canvas, physics);
+    await Promise.all(game.actors.map((a) => a.visual.ready));
+    return game;
+  }
+
+  private bindUiEvents(): void {
+    document.getElementById('menu-mp-btn')!.addEventListener('click', () => {
+      this.mpErrorEl.classList.add('hidden');
+      this.mpOverlay.classList.remove('hidden');
+      void this.refreshRoomsList();
+    });
+    document.getElementById('mp-close-btn')!.addEventListener('click', () => {
+      this.mpOverlay.classList.add('hidden');
+    });
+    document.getElementById('mp-refresh-btn')!.addEventListener('click', () => {
+      void this.refreshRoomsList();
+    });
+    document.getElementById('mp-create-btn')!.addEventListener('click', () => {
+      void this.handleCreateRoom();
+    });
+    document.getElementById('mp-join-btn')!.addEventListener('click', () => {
+      void this.handleJoinByCode();
+    });
+    this.roomCodePill.addEventListener('click', () => {
+      const code = this.mp.room?.state?.roomCode;
+      if (code && navigator.clipboard) {
+        void navigator.clipboard.writeText(code);
+        this.roomCodePill.textContent = `COPIED: ${code}`;
+        setTimeout(() => {
+          this.roomCodePill.textContent = `ROOM: ${code}`;
+        }, 1200);
+      }
+    });
+
+    document.getElementById('menu-play-btn')!.addEventListener('click', () => {
+      this.isMultiplayer = false;
+      this.inMenu = false;
+      this.roomCodePill.classList.add('hidden');
+      this.lobbyPlayersListEl.classList.add('hidden');
+      this.menuOverlay.classList.add('hidden');
+      this.hudOverlay.classList.remove('hidden');
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (o: string) => Promise<void>;
+      };
+      orientation?.lock?.('landscape').catch(() => {});
+    });
+    document.getElementById('menu-garage-btn')!.addEventListener('click', () => {
+      this.renderGarageCards();
+      this.garageOverlay.classList.remove('hidden');
+    });
+    document.getElementById('menu-howto-btn')!.addEventListener('click', () => {
+      this.howtoOverlay.classList.remove('hidden');
+    });
+    document.getElementById('howto-close-btn')!.addEventListener('click', () => {
+      this.howtoOverlay.classList.add('hidden');
+    });
+    document.getElementById('menu-settings-btn')!.addEventListener('click', () => {
+      this.settingsOverlay.classList.remove('hidden');
+    });
+    document.getElementById('hud-settings-btn')!.addEventListener('click', () => {
+      this.settingsOverlay.classList.remove('hidden');
+    });
+    document.getElementById('settings-close-btn')!.addEventListener('click', () => {
+      this.settingsOverlay.classList.add('hidden');
+    });
+
+    const sensInput = document.getElementById('setting-sens') as HTMLInputElement;
+    sensInput.addEventListener('input', () => {
+      this.chaseCamera.setSensitivity(parseFloat(sensInput.value));
+    });
+
+    const qualitySelect = document.getElementById('setting-quality') as HTMLSelectElement;
+    qualitySelect.addEventListener('change', () => {
+      this.applyGraphicsQuality(qualitySelect.value as 'high' | 'medium' | 'low');
+    });
+
+    const touchCheck = document.getElementById('setting-touch') as HTMLInputElement;
+    touchCheck.addEventListener('change', () => {
+      this.mobileControls.setVisible(touchCheck.checked);
+    });
+
+    const muteCheck = document.getElementById('setting-mute') as HTMLInputElement;
+    muteCheck.addEventListener('change', () => {
+      if (muteCheck.checked !== this.audio.isMuted()) {
+        this.handleToggleMute();
+      }
+    });
+
+    this.input.onToggleMute = () => this.handleToggleMute();
+    this.muteBtn.addEventListener('click', () => this.handleToggleMute());
+    this.garageBtn.addEventListener('click', () => this.openGarage());
+    this.garageCloseBtn.addEventListener('click', () => this.closeGarage());
+    this.readyBtn.addEventListener('click', () => this.startCountdown());
+    this.rematchBtn.addEventListener('click', () => this.resetMatch());
+    window.addEventListener('keydown', this.handleGlobalKey);
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  private applyGraphicsQuality(q: 'high' | 'medium' | 'low'): void {
+    if (q === 'high') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.shadowMap.enabled = true;
+    } else if (q === 'medium') {
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+      this.renderer.shadowMap.enabled = true;
+    } else {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+    }
+  }
+
+  private spawnAllActors(): void {
+    const spawns = getSpawnPoints(21, 8);
+    const botClasses: VehicleClassId[] = [
+      'monster_truck',
+      'sports_car',
+      'indian_truck',
+      'hatchback',
+      'sports_car',
+      'monster_truck',
+      'indian_truck',
+    ];
+
+    for (let i = 0; i < 8; i++) {
+      const isPlayer = i === 0;
+      const classId: VehicleClassId = isPlayer ? this.selectedVehicleId : botClasses[i - 1];
+      const config = VEHICLE_CONFIGS[classId];
+      const spawn = spawns[i];
+      const name = isPlayer ? 'YOU' : `BOT-${i}`;
+
+      const controller = new VehicleController(this.physics, config, spawn.position, spawn.yaw);
+      const visual = new VehicleVisual(config, this.assetLoader, name, isPlayer);
+      this.arenaScene.scene.add(visual.root);
+
+      const actor: VehicleActor = {
+        id: isPlayer ? 'player' : `bot-${i}`,
+        name,
+        isPlayer,
+        classId,
+        controller,
+        visual,
+        ai: isPlayer ? undefined : new BotAI(),
+        alive: true,
+      };
+
+      this.actors.push(actor);
+      this.colliderToActor.set(controller.collider.handle, actor);
+      this.syncActorVisual(actor);
+    }
+
+    const player = this.actors[0];
+    this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+    this.updateAliveHud();
+  }
+
+  private openGarage(): void {
+    if (this.matchPhase !== 'warmup') return;
+    this.renderGarageCards();
+    this.garageOverlay.classList.remove('hidden');
+  }
+
+  private closeGarage(): void {
+    this.garageOverlay.classList.add('hidden');
+  }
+
+  private renderGarageCards(): void {
+    this.garageGrid.innerHTML = '';
+    for (const cfg of Object.values(VEHICLE_CONFIGS)) {
+      const isSelected = cfg.id === this.selectedVehicleId;
+      const card = document.createElement('div');
+      card.className = `car-card${isSelected ? ' selected' : ''}`;
+
+      const speedPct = Math.round((cfg.maxSpeed / 36) * 100);
+      const accelPct = Math.round((cfg.acceleration / 52) * 100);
+      const knockPct = Math.round((cfg.pushPower / 2.0) * 100);
+      const defPct = Math.round((cfg.knockbackResistance / 2.0) * 100);
+
+      card.innerHTML = `
+        <div class="car-card-title">${cfg.name}</div>
+        <div class="car-card-tag">${cfg.tagline}</div>
+        <div class="stat-row">
+          <div class="stat-label"><span>Top Speed</span><span>${Math.round(cfg.maxSpeed * 3.6)} KM/H</span></div>
+          <div class="stat-track"><div class="stat-fill" style="width:${speedPct}%"></div></div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-label"><span>Acceleration</span><span>${accelPct}%</span></div>
+          <div class="stat-track"><div class="stat-fill" style="width:${accelPct}%"></div></div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-label"><span>Push Power</span><span>${knockPct}%</span></div>
+          <div class="stat-track"><div class="stat-fill" style="width:${knockPct}%"></div></div>
+        </div>
+        <div class="stat-row">
+          <div class="stat-label"><span>Defense</span><span>${defPct}%</span></div>
+          <div class="stat-track"><div class="stat-fill" style="width:${defPct}%"></div></div>
+        </div>
+        <div class="pros-cons">
+          ${cfg.pros.map((p) => `<div class="pro-item">+ ${p}</div>`).join('')}
+          ${cfg.cons.map((c) => `<div class="con-item">- ${c}</div>`).join('')}
+        </div>
+        <button class="select-car-btn" type="button">${isSelected ? 'SELECTED' : 'SELECT RIDE'}</button>
+      `;
+
+      card.querySelector('.select-car-btn')!.addEventListener('click', () => {
+        void this.swapPlayerVehicle(cfg.id);
+        this.closeGarage();
+      });
+      this.garageGrid.appendChild(card);
+    }
+  }
+
+  private async swapPlayerVehicle(classId: VehicleClassId): Promise<void> {
+    this.selectedVehicleId = classId;
+    if (this.isMultiplayer) {
+      this.mp.sendSelectCar(classId);
+      this.renderGarageCards();
+      return;
+    }
+    const player = this.actors[0];
+    if (!player || player.classId === classId) {
+      this.renderGarageCards();
+      return;
+    }
+
+    const pos = player.controller.body.translation();
+    const spawnPos = { x: pos.x, y: Math.max(1.5, pos.y), z: pos.z };
+
+    this.colliderToActor.delete(player.controller.collider.handle);
+    this.physics.removeVehicleBody(player.controller.body);
+    this.arenaScene.scene.remove(player.visual.root);
+
+    const config = VEHICLE_CONFIGS[classId];
+    const newController = new VehicleController(this.physics, config, spawnPos, 0);
+    const newVisual = new VehicleVisual(config, this.assetLoader, player.name, true);
+    this.arenaScene.scene.add(newVisual.root);
+
+    player.classId = classId;
+    player.controller = newController;
+    player.visual = newVisual;
+    this.colliderToActor.set(newController.collider.handle, player);
+    await newVisual.ready;
+    this.syncActorVisual(player);
+    this.renderGarageCards();
+  }
+
+  start(): void {
+    this.lastTime = performance.now();
+    this.rafId = requestAnimationFrame(this.loop);
+  }
+
+  private handleGlobalKey = (e: KeyboardEvent): void => {
+    if (e.code === 'Enter' && !this.inMenu && this.matchPhase === 'warmup') {
+      this.closeGarage();
+      this.startCountdown();
+    }
+  };
+
+  private handleToggleMute(): void {
+    const muted = this.audio.toggleMute();
+    this.muteBtn.textContent = muted ? '🔇' : '🔊';
+    const muteCheck = document.getElementById('setting-mute') as HTMLInputElement | null;
+    if (muteCheck) muteCheck.checked = muted;
+  }
+
+  private respawnAllToRing(): void {
+    const spawns = getSpawnPoints(21, 8);
+    this.actors.forEach((actor, i) => {
+      const spawn = spawns[i];
+      actor.alive = true;
+      actor.visual.root.visible = true;
+      actor.controller.reset(spawn.position, spawn.yaw);
+      this.syncActorVisual(actor);
+    });
+    this.collisionCooldowns.clear();
+    const player = this.actors[0];
+    this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+    this.updateAliveHud();
+  }
+
+  private startCountdown(): void {
+    if (this.isMultiplayer) {
+      this.mp.sendReady();
+      return;
+    }
+    if (this.matchPhase !== 'warmup') return;
+    this.closeGarage();
+    this.respawnAllToRing();
+
+    this.playerKills = 0;
+    this.playerRank = 1;
+    this.matchTimeLeft = 120;
+    this.arenaScale = 1.0;
+    this.physics.setArenaScale(1.0);
+    this.arenaScene.setArenaScale(1.0);
+    this.clearArenaEvent();
+    this.powerUps.reset();
+    this.updateTimerHud();
+
+    this.matchPhase = 'countdown';
+    this.countdownTimer = 3.2;
+    this.lastCountdownStep = '';
+    this.warmupActionsEl.classList.add('hidden');
+    this.phaseStatusEl.textContent = 'GET READY!';
+    this.audio.playCountdown();
+  }
+
+  private resetMatch(): void {
+    if (this.isMultiplayer) {
+      this.mp.sendRematch();
+      return;
+    }
+    this.respawnAllToRing();
+
+    this.matchTimeLeft = 120;
+    this.arenaScale = 1.0;
+    this.physics.setArenaScale(1.0);
+    this.arenaScene.setArenaScale(1.0);
+    this.clearArenaEvent();
+    this.powerUps.reset();
+    this.updateTimerHud();
+
+    this.killFeedEl.innerHTML = '';
+    this.winnerOverlay.classList.add('hidden');
+    this.fallBanner.classList.add('hidden');
+    this.countdownEl.classList.add('hidden');
+    this.warmupActionsEl.classList.remove('hidden');
+
+    this.matchPhase = 'warmup';
+    this.beginBannerTimer = 0;
+    this.physics.setWarmupWallsEnabled(true);
+    this.arenaScene.setWarmupBarriersVisible(true);
+    this.phaseStatusEl.textContent = 'WARM-UP — DRIVE & BUMP!';
+  }
+
+  private syncActorVisual(actor: VehicleActor): void {
+    const p = actor.controller.body.translation();
+    const r = actor.controller.body.rotation();
+    actor.visual.root.position.set(p.x, p.y, p.z);
+    actor.visual.root.quaternion.set(r.x, r.y, r.z, r.w);
+  }
+
+  private handleVehicleCollision = (handleA: number, handleB: number): void => {
+    const actorA = this.colliderToActor.get(handleA);
+    const actorB = this.colliderToActor.get(handleB);
+    if (!actorA || !actorB || actorA === actorB || !actorA.alive || !actorB.alive) return;
+
+    const pairKey = handleA < handleB ? `${handleA}:${handleB}` : `${handleB}:${handleA}`;
+    const now = performance.now();
+    const lastHit = this.collisionCooldowns.get(pairKey) ?? 0;
+    if (now - lastHit < 220) return;
+    this.collisionCooldowns.set(pairKey, now);
+
+    const posA = actorA.controller.body.translation();
+    const posB = actorB.controller.body.translation();
+    const velA = actorA.controller.body.linvel();
+    const velB = actorB.controller.body.linvel();
+
+    const dx = posB.x - posA.x;
+    const dz = posB.z - posA.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const nx = dx / dist;
+    const nz = dz / dist;
+
+    const relVx = velA.x - velB.x;
+    const relVz = velA.z - velB.z;
+    const closingSpeed = Math.max(3, Math.abs(relVx * nx + relVz * nz));
+
+    const cfgA = actorA.controller;
+    const cfgB = actorB.controller;
+
+    const baseDeltaV = Math.min(18, 8.5 + closingSpeed * 0.45);
+    const ratioAtoB = THREE.MathUtils.clamp(
+      Math.sqrt(cfgA.getEffectiveMass() / cfgB.getEffectiveMass()) *
+        (cfgA.getEffectivePushPower() / cfgB.getEffectiveKnockbackResistance()),
+      0.65,
+      1.55
+    );
+    const ratioBtoA = THREE.MathUtils.clamp(
+      Math.sqrt(cfgB.getEffectiveMass() / cfgA.getEffectiveMass()) *
+        (cfgB.getEffectivePushPower() / cfgA.getEffectiveKnockbackResistance()),
+      0.65,
+      1.55
+    );
+
+    const dvOnB = THREE.MathUtils.clamp(baseDeltaV * ratioAtoB, 10, 26);
+    const dvOnA = THREE.MathUtils.clamp(baseDeltaV * ratioBtoA, 10, 26);
+
+    const impulseOnB = dvOnB * cfgB.config.mass;
+    const impulseOnA = dvOnA * cfgA.config.mass;
+
+    cfgB.applyKnockback(nx * impulseOnB, 2.2 * cfgB.config.mass, nz * impulseOnB, 0.34, actorA.id);
+    cfgA.applyKnockback(-nx * impulseOnA, 2.2 * cfgA.config.mass, -nz * impulseOnA, 0.34, actorB.id);
+
+    this.arenaScene.spawnImpactSparks(
+      (posA.x + posB.x) * 0.5,
+      (posA.y + posB.y) * 0.5 + 0.4,
+      (posA.z + posB.z) * 0.5,
+      8
+    );
+
+    if (actorA.isPlayer || actorB.isPlayer) {
+      const intensity = Math.min(1, closingSpeed / 25);
+      this.chaseCamera.addShake(0.28 + intensity * 0.55);
+      this.audio.playCollision(intensity);
+    }
+  };
+
+  private applyPowerUp(actor: VehicleActor, type: PowerUpType): void {
+    const def = POWERUP_DEFS[type];
+    const ctrl = actor.controller;
+
+    if (type === 'nitro_refill') {
+      ctrl.nitroFuel = ctrl.config.nitroMaxFuel;
+    } else if (type === 'shield') {
+      ctrl.effects.shield = def.durationSec;
+    } else if (type === 'giant_bumper') {
+      ctrl.effects.giant_bumper = def.durationSec;
+    } else if (type === 'heavyweight') {
+      ctrl.effects.heavyweight = def.durationSec;
+    } else if (type === 'slippery_tyres') {
+      ctrl.effects.slippery_tyres = def.durationSec;
+    } else if (type === 'shockwave') {
+      const p = ctrl.body.translation();
+      this.powerUps.spawnShockwave(p.x, p.z);
+      for (const other of this.actors) {
+        if (other === actor || !other.alive) continue;
+        const op = other.controller.body.translation();
+        const dx = op.x - p.x;
+        const dz = op.z - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.1 && dist < 14) {
+          const strength = (1 - dist / 14) * 22 + 8;
+          other.controller.applyKnockback(
+            (dx / dist) * strength * other.controller.config.mass,
+            3.0 * other.controller.config.mass,
+            (dz / dist) * strength * other.controller.config.mass,
+            0.35,
+            actor.id
+          );
+        }
+      }
+      if (actor.isPlayer) this.chaseCamera.addShake(0.6);
+    }
+
+    if (actor.isPlayer) {
+      this.powerupToastEl.textContent = `${def.icon} ${def.label}`;
+      this.powerupToastEl.classList.remove('hidden');
+      this.toastTimer = 2.4;
+    }
+  }
+
+  private clearArenaEvent(): void {
+    this.pendingEvent = null;
+    this.activeEvent = null;
+    this.eventCooldown = 18;
+    this.physics.setGravity(ARENA_CONFIG.gravity);
+    this.arenaScene.setFloorTint(0xffffff);
+    this.eventBannerEl.classList.add('hidden');
+    for (const a of this.actors) {
+      a.controller.envSlipperyFloor = false;
+    }
+  }
+
+  private updateArenaEventsAndShrink(dt: number): void {
+    if (this.matchPhase !== 'playing') return;
+
+    // Match timer & shrinking platform
+    this.matchTimeLeft = Math.max(0, this.matchTimeLeft - dt);
+    this.updateTimerHud();
+
+    // Gradually shrink from 1.0 to 0.55 during the second half of the match
+    if (this.matchTimeLeft < 75) {
+      const shrinkProgress = Math.min(1, (75 - this.matchTimeLeft) / 75);
+      const targetScale = 1.0 - shrinkProgress * 0.45;
+      if (Math.abs(targetScale - this.arenaScale) > 0.01) {
+        this.arenaScale = targetScale;
+        this.physics.setArenaScale(targetScale);
+        this.arenaScene.setArenaScale(targetScale);
+      }
+    }
+
+    // Random arena event cycle
+    if (this.activeEvent) {
+      this.activeEventTimer -= dt;
+      if (this.activeEvent === 'earthquake') {
+        this.chaseCamera.addShake(0.18);
+      } else if (this.activeEvent === 'wind_gusts') {
+        for (const a of this.actors) {
+          if (!a.alive) continue;
+          a.controller.body.applyImpulse(
+            {
+              x: this.windDirX * 14 * dt * a.controller.config.mass,
+              y: 0,
+              z: this.windDirZ * 14 * dt * a.controller.config.mass,
+            },
+            true
+          );
+        }
+      }
+      if (this.activeEventTimer <= 0) {
+        this.clearArenaEvent();
+      }
+    } else if (this.pendingEvent) {
+      this.pendingEventWarnTimer -= dt;
+      const secs = Math.max(1, Math.ceil(this.pendingEventWarnTimer));
+      const label = this.pendingEvent.replace('_', ' ').toUpperCase();
+      this.eventBannerEl.textContent = `⚠️ ${label} IN ${secs}...`;
+      this.eventBannerEl.classList.remove('hidden');
+
+      if (this.pendingEventWarnTimer <= 0) {
+        this.activeEvent = this.pendingEvent;
+        this.pendingEvent = null;
+        this.activeEventTimer = 8.0;
+        this.eventBannerEl.textContent = `🔥 ${label} ACTIVE!`;
+
+        if (this.activeEvent === 'slippery_floor') {
+          this.arenaScene.setFloorTint(0x9be2ff);
+          for (const a of this.actors) a.controller.envSlipperyFloor = true;
+        } else if (this.activeEvent === 'low_gravity') {
+          this.physics.setGravity(ARENA_CONFIG.gravity * 0.48);
+        } else if (this.activeEvent === 'wind_gusts') {
+          const ang = Math.random() * Math.PI * 2;
+          this.windDirX = Math.cos(ang);
+          this.windDirZ = Math.sin(ang);
+        }
+      }
+    } else {
+      this.eventCooldown -= dt;
+      if (this.eventCooldown <= 0) {
+        const pool: ArenaEventType[] = ['earthquake', 'slippery_floor', 'low_gravity', 'wind_gusts'];
+        this.pendingEvent = pool[Math.floor(Math.random() * pool.length)];
+        this.pendingEventWarnTimer = 3.0;
+      }
+    }
+  }
+
+  private updateTimerHud(): void {
+    const total = Math.ceil(this.matchTimeLeft);
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    this.matchTimerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  private updateCountdown(dt: number): void {
+    if (this.matchPhase === 'countdown') {
+      this.countdownTimer -= dt;
+      let stepLabel = '3';
+      if (this.countdownTimer <= 0.15) {
+        stepLabel = 'BEGIN!';
+        this.matchPhase = 'playing';
+        this.beginBannerTimer = 0.9;
+        this.physics.setWarmupWallsEnabled(false);
+        this.arenaScene.setWarmupBarriersVisible(false);
+        this.phaseStatusEl.textContent = 'BATTLE! PUSH THEM OFF!';
+      } else if (this.countdownTimer <= 1.15) {
+        stepLabel = '1';
+      } else if (this.countdownTimer <= 2.15) {
+        stepLabel = '2';
+      }
+
+      if (stepLabel !== this.lastCountdownStep) {
+        this.lastCountdownStep = stepLabel;
+        this.countdownEl.textContent = stepLabel;
+        this.countdownEl.classList.remove('hidden', 'begin');
+        if (stepLabel === 'BEGIN!') {
+          this.countdownEl.classList.add('begin');
+        }
+        void this.countdownEl.offsetWidth;
+      }
+    } else if (this.beginBannerTimer > 0) {
+      this.beginBannerTimer -= dt;
+      if (this.beginBannerTimer <= 0) {
+        this.countdownEl.classList.add('hidden');
+      }
+    }
+  }
+
+  private eliminateActor(actor: VehicleActor): void {
+    if (!actor.alive) return;
+    const aliveBefore = this.actors.filter((a) => a.alive).length;
+    actor.alive = false;
+    actor.visual.root.visible = false;
+
+    const killerId =
+      actor.controller.lastHitById && performance.now() - actor.controller.lastHitTime < 5000
+        ? actor.controller.lastHitById
+        : null;
+    const killer = killerId ? this.actors.find((a) => a.id === killerId) : null;
+
+    const msg = killer
+      ? `${killer.name} pushed ${actor.name} into the KHAAI!`
+      : `${actor.name} fell into the KHAAI!`;
+    this.addKillFeed(msg);
+
+    if (actor.isPlayer) {
+      this.playerRank = aliveBefore;
+      this.audio.playFall();
+      this.audio.playSlammed();
+      this.audio.stopVehicleLoops();
+      this.fallBanner.classList.remove('hidden');
+    } else if (killer?.isPlayer) {
+      this.playerKills += 1;
+      this.audio.playGonnaCry();
+    }
+
+    this.updateAliveHud();
+
+    const aliveActors = this.actors.filter((a) => a.alive);
+    if (aliveActors.length <= 1 && this.matchPhase === 'playing') {
+      this.matchPhase = 'ended';
+      this.clearArenaEvent();
+      this.audio.stopVehicleLoops();
+      const winner = aliveActors[0];
+      if (winner?.isPlayer) this.playerRank = 1;
+      this.winnerNameEl.textContent = winner ? `${winner.name} WINS!` : 'DRAW!';
+      this.winnerStatsEl.textContent = `Rank: #${this.playerRank}   |   KOs: ${this.playerKills}`;
+      this.winnerOverlay.classList.remove('hidden');
+      this.fallBanner.classList.add('hidden');
+    }
+  }
+
+  private addKillFeed(text: string): void {
+    const item = document.createElement('div');
+    item.className = 'kill-item';
+    item.textContent = text;
+    this.killFeedEl.prepend(item);
+    while (this.killFeedEl.children.length > 5) {
+      this.killFeedEl.lastElementChild?.remove();
+    }
+  }
+
+  private updateAliveHud(): void {
+    const alive = this.actors.filter((a) => a.alive).length;
+    this.aliveCountEl.textContent = `ALIVE: ${alive} / ${this.actors.length}`;
+  }
+
+  private showMpError(msg: string): void {
+    this.mpErrorEl.textContent = msg;
+    this.mpErrorEl.classList.remove('hidden');
+  }
+
+  private async refreshRoomsList(): Promise<void> {
+    this.mpRoomsList.innerHTML = '<div class="mp-room-item">Loading rooms...</div>';
+    try {
+      const rooms = await this.mp.listRooms();
+      this.mpRoomsList.innerHTML = '';
+      if (rooms.length === 0) {
+        this.mpRoomsList.innerHTML =
+          '<div class="mp-room-item">No open rooms yet — create one!</div>';
+        return;
+      }
+      for (const r of rooms) {
+        const row = document.createElement('div');
+        row.className = 'mp-room-item';
+        row.innerHTML = `
+          <span>ROOM <strong>${r.roomCode}</strong> (${r.players}/${r.maxClients}) · ${r.phase.toUpperCase()}</span>
+          <button class="mp-room-join" type="button">JOIN</button>
+        `;
+        row.querySelector('.mp-room-join')!.addEventListener('click', () => {
+          void this.joinExistingRoom(r.roomId);
+        });
+        this.mpRoomsList.appendChild(row);
+      }
+    } catch {
+      this.mpRoomsList.innerHTML =
+        '<div class="mp-room-item">Server offline (start server on port 2567)</div>';
+    }
+  }
+
+  private async handleCreateRoom(): Promise<void> {
+    this.mpErrorEl.classList.add('hidden');
+    const name = this.mpNameInput.value.trim() || 'Driver';
+    try {
+      await this.mp.createRoom(name, this.selectedVehicleId);
+      this.enterMultiplayerRoom();
+    } catch (err) {
+      this.showMpError(err instanceof Error ? err.message : 'Failed to create room');
+    }
+  }
+
+  private async handleJoinByCode(): Promise<void> {
+    this.mpErrorEl.classList.add('hidden');
+    const name = this.mpNameInput.value.trim() || 'Driver';
+    const code = this.mpCodeInput.value.trim();
+    if (!code) {
+      this.showMpError('Enter a room code to join');
+      return;
+    }
+    try {
+      await this.mp.joinByCode(code, name, this.selectedVehicleId);
+      this.enterMultiplayerRoom();
+    } catch (err) {
+      this.showMpError(err instanceof Error ? err.message : 'Failed to join room');
+    }
+  }
+
+  private async joinExistingRoom(roomId: string): Promise<void> {
+    this.mpErrorEl.classList.add('hidden');
+    const name = this.mpNameInput.value.trim() || 'Driver';
+    try {
+      await this.mp.joinById(roomId, name, this.selectedVehicleId);
+      this.enterMultiplayerRoom();
+    } catch (err) {
+      this.showMpError(err instanceof Error ? err.message : 'Failed to join room');
+    }
+  }
+
+  private enterMultiplayerRoom(): void {
+    const room = this.mp.room;
+    if (!room) return;
+
+    this.isMultiplayer = true;
+    this.inMenu = false;
+    this.mpOverlay.classList.add('hidden');
+    this.menuOverlay.classList.add('hidden');
+    this.hudOverlay.classList.remove('hidden');
+
+    // Clear local solo bot actors from scene
+    for (const actor of this.actors) {
+      this.arenaScene.scene.remove(actor.visual.root);
+      this.physics.removeVehicleBody(actor.controller.body);
+    }
+    this.actors.length = 0;
+    this.colliderToActor.clear();
+    this.powerUps.reset();
+    this.killFeedEl.innerHTML = '';
+
+    this.roomCodePill.classList.remove('hidden');
+    this.lobbyPlayersListEl.classList.remove('hidden');
+
+    room.onMessage('countdownStart', () => {
+      this.audio.playCountdown();
+    });
+
+    room.onMessage(
+      'collision',
+      (data: { x: number; y: number; z: number; intensity: number; players: string[] }) => {
+        this.arenaScene.spawnImpactSparks(data.x, data.y, data.z, 8);
+        if (data.players?.includes(room.sessionId)) {
+          this.chaseCamera.addShake(0.28 + data.intensity * 0.55);
+          this.audio.playCollision(data.intensity);
+        }
+      }
+    );
+
+    room.onMessage('shockwave', (data: { x: number; z: number }) => {
+      this.powerUps.spawnShockwave(data.x, data.z);
+    });
+
+    room.onMessage('powerupPicked', (data: { playerId: string; type: PowerUpType }) => {
+      if (data.playerId === room.sessionId) {
+        const def = POWERUP_DEFS[data.type];
+        if (def) {
+          this.powerupToastEl.textContent = `${def.icon} ${def.label}`;
+          this.powerupToastEl.classList.remove('hidden');
+          this.toastTimer = 2.4;
+        }
+      }
+    });
+
+    room.onMessage(
+      'eliminated',
+      (data: {
+        victimId: string;
+        victimName: string;
+        killerId: string | null;
+        killerName: string | null;
+      }) => {
+        const msg = data.killerName
+          ? `${data.killerName} pushed ${data.victimName} into the KHAAI!`
+          : `${data.victimName} fell into the KHAAI!`;
+        this.addKillFeed(msg);
+        if (data.victimId === room.sessionId) {
+          this.audio.playFall();
+          this.audio.playSlammed();
+          this.audio.stopVehicleLoops();
+        } else if (data.killerId === room.sessionId) {
+          this.audio.playGonnaCry();
+        }
+      }
+    );
+  }
+
+  private updateMultiplayerFrame(frameDt: number, playerInput: InputState): void {
+    const room = this.mp.room;
+    if (!room || !room.state) return;
+    const state = room.state as {
+      roomCode: string;
+      phase: MatchPhase;
+      countdownLabel: string;
+      matchTimeLeft: number;
+      arenaScale: number;
+      eventBanner: string;
+      winnerName: string;
+      players: Map<
+        string,
+        {
+          id: string;
+          name: string;
+          classId: VehicleClassId;
+          ready: boolean;
+          alive: boolean;
+          kills: number;
+          rank: number;
+          x: number;
+          y: number;
+          z: number;
+          qx: number;
+          qy: number;
+          qz: number;
+          qw: number;
+          speed: number;
+          nitroFuel: number;
+          steer: number;
+          isDrifting: boolean;
+          isBraking: boolean;
+          isNitroActive: boolean;
+          hasShield: boolean;
+          auraColor: number;
+        }
+      >;
+      powerups: Map<string, { id: string; type: PowerUpType; x: number; z: number }>;
+    };
+
+    const allowDrive = state.phase === 'warmup' || state.phase === 'playing';
+    this.mp.sendInput(
+      allowDrive
+        ? playerInput
+        : { throttle: 0, steer: 0, drift: false, nitro: false, horn: false }
+    );
+
+    if (state.roomCode) {
+      this.roomCodePill.textContent = `ROOM: ${state.roomCode}`;
+    }
+
+    this.matchTimeLeft = state.matchTimeLeft;
+    this.updateTimerHud();
+    this.arenaScene.setArenaScale(state.arenaScale);
+    this.arenaScene.setWarmupBarriersVisible(state.phase === 'warmup' || state.phase === 'countdown');
+
+    if (state.countdownLabel) {
+      this.countdownEl.textContent = state.countdownLabel;
+      this.countdownEl.classList.remove('hidden', 'begin');
+      if (state.countdownLabel === 'BEGIN!') this.countdownEl.classList.add('begin');
+    } else {
+      this.countdownEl.classList.add('hidden');
+    }
+
+    if (state.eventBanner) {
+      this.eventBannerEl.textContent = state.eventBanner;
+      this.eventBannerEl.classList.remove('hidden');
+      this.arenaScene.setFloorTint(
+        state.eventBanner.includes('SLIPPERY') ? 0x9be2ff : 0xffffff
+      );
+    } else {
+      this.eventBannerEl.classList.add('hidden');
+      this.arenaScene.setFloorTint(0xffffff);
+    }
+
+    // Sync lobby chips & ready button
+    const activeIds = new Set<string>();
+    let aliveCount = 0;
+    let totalCount = 0;
+    let localPlayerState:
+      | (typeof state.players extends Map<string, infer V> ? V : never)
+      | null = null;
+    const chipHtml: string[] = [];
+
+    state.players.forEach((p, id) => {
+      activeIds.add(id);
+      totalCount += 1;
+      if (p.alive) aliveCount += 1;
+      if (id === room.sessionId) localPlayerState = p;
+      chipHtml.push(
+        `<span class="lobby-player-chip${p.ready ? ' ready' : ''}">${p.name}${p.ready ? ' ✅' : ''}</span>`
+      );
+
+      let view = this.remoteViews.get(id);
+      if (!view || view.classId !== p.classId) {
+        if (view) this.arenaScene.scene.remove(view.visual.root);
+        const cfg = VEHICLE_CONFIGS[p.classId] || VEHICLE_CONFIGS[DEFAULT_VEHICLE_ID];
+        const visual = new VehicleVisual(cfg, this.assetLoader, p.name, id === room.sessionId);
+        this.arenaScene.scene.add(visual.root);
+        view = {
+          id,
+          name: p.name,
+          classId: p.classId,
+          visual,
+          targetPos: new THREE.Vector3(p.x, p.y, p.z),
+          targetQuat: new THREE.Quaternion(p.qx, p.qy, p.qz, p.qw),
+          initialized: false,
+        };
+        this.remoteViews.set(id, view);
+      }
+
+      view.visual.root.visible = p.alive;
+      view.targetPos.set(p.x, p.y, p.z);
+      view.targetQuat.set(p.qx, p.qy, p.qz, p.qw);
+
+      if (!view.initialized) {
+        view.visual.root.position.copy(view.targetPos);
+        view.visual.root.quaternion.copy(view.targetQuat);
+        view.initialized = true;
+      } else {
+        const alpha = 1 - Math.exp(-18 * frameDt);
+        view.visual.root.position.lerp(view.targetPos, alpha);
+        view.visual.root.quaternion.slerp(view.targetQuat, alpha);
+      }
+
+      view.visual.update(
+        frameDt,
+        p.speed,
+        p.steer,
+        p.isNitroActive,
+        p.isDrifting,
+        p.isBraking,
+        p.hasShield,
+        p.auraColor ? p.auraColor : null
+      );
+    });
+
+    for (const [id, view] of this.remoteViews.entries()) {
+      if (!activeIds.has(id)) {
+        this.arenaScene.scene.remove(view.visual.root);
+        this.remoteViews.delete(id);
+      }
+    }
+
+    this.aliveCountEl.textContent = `ALIVE: ${aliveCount} / ${totalCount}`;
+    this.lobbyPlayersListEl.innerHTML = chipHtml.join('');
+    this.lobbyPlayersListEl.classList.toggle('hidden', state.phase !== 'warmup');
+    this.warmupActionsEl.classList.toggle('hidden', state.phase !== 'warmup');
+
+    if (state.phase === 'warmup') {
+      this.phaseStatusEl.textContent = 'WARM-UP — ALL PLAYERS READY TO START!';
+      this.readyBtn.textContent = localPlayerState?.ready ? 'CANCEL READY' : 'READY TO BATTLE!';
+      this.winnerOverlay.classList.add('hidden');
+      this.fallBanner.classList.add('hidden');
+    } else if (state.phase === 'countdown') {
+      this.phaseStatusEl.textContent = 'GET READY!';
+    } else if (state.phase === 'playing') {
+      this.phaseStatusEl.textContent = 'BATTLE! PUSH THEM OFF!';
+    } else if (state.phase === 'ended') {
+      this.winnerNameEl.textContent = state.winnerName || 'MATCH OVER!';
+      const rank = localPlayerState?.rank ?? 1;
+      const kills = localPlayerState?.kills ?? 0;
+      this.winnerStatsEl.textContent = `Rank: #${rank}   |   KOs: ${kills}`;
+      this.winnerOverlay.classList.remove('hidden');
+      this.fallBanner.classList.add('hidden');
+    }
+
+    // Sync powerups
+    const puList: Array<{ id: string; type: PowerUpType; x: number; z: number }> = [];
+    state.powerups.forEach((pu) => {
+      puList.push({ id: pu.id, type: pu.type, x: pu.x, z: pu.z });
+    });
+    this.powerUps.syncServerPowerUps(puList, frameDt);
+
+    // Camera, HUD & audio for local multiplayer vehicle
+    const localView = this.remoteViews.get(room.sessionId);
+    if (localPlayerState && localPlayerState.alive && localView) {
+      const cfg = VEHICLE_CONFIGS[localPlayerState.classId] || VEHICLE_CONFIGS[DEFAULT_VEHICLE_ID];
+      let nearestOtherDriveStrength = 0;
+      state.players.forEach((other, id) => {
+        if (id === room.sessionId || !other.alive || other.speed < 2.0) return;
+        const dist = Math.hypot(other.x - localPlayerState!.x, other.z - localPlayerState!.z);
+        const s = Math.max(0, 1 - dist / 38) * Math.min(1, other.speed / 18);
+        if (s > nearestOtherDriveStrength) nearestOtherDriveStrength = s;
+      });
+
+      this.audio.updateVehicleAudio(
+        frameDt,
+        localPlayerState.speed,
+        cfg.maxSpeed,
+        Math.abs(playerInput.throttle) > 0.05 && allowDrive,
+        localPlayerState.isDrifting,
+        localPlayerState.isBraking,
+        localPlayerState.isNitroActive,
+        playerInput.horn,
+        cfg.hornType,
+        nearestOtherDriveStrength
+      );
+      this.chaseCamera.update(
+        frameDt,
+        localView.visual.root.position,
+        localView.visual.root.quaternion,
+        localPlayerState.speed,
+        localView.visual.root.position.y < -1.5
+      );
+      this.hudSpeed.textContent = String(Math.round(localPlayerState.speed * 3.6));
+      this.hudNitro.style.width = `${Math.max(0, Math.min(100, localPlayerState.nitroFuel))}%`;
+      this.fallBanner.classList.add('hidden');
+    } else {
+      if (state.phase === 'playing') this.fallBanner.classList.remove('hidden');
+      this.spectatorAngle += frameDt * 0.25;
+      this.chaseCamera.updateSpectator(frameDt, this.spectatorAngle);
+      this.hudSpeed.textContent = '0';
+    }
+
+    this.arenaScene.update(frameDt);
+    this.renderer.render(this.arenaScene.scene, this.chaseCamera.camera);
+  }
+
+  private loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+
+    const frameDt = Math.min((now - this.lastTime) / 1000, 0.1);
+    this.lastTime = now;
+    this.accumulator += frameDt;
+
+    if (this.toastTimer > 0) {
+      this.toastTimer -= frameDt;
+      if (this.toastTimer <= 0) this.powerupToastEl.classList.add('hidden');
+    }
+
+    const kbInput = this.input.getState();
+    const playerInput = this.inMenu ? kbInput : this.mobileControls.mergeInto(kbInput);
+
+    if (this.isMultiplayer) {
+      this.updateMultiplayerFrame(frameDt, playerInput);
+      return;
+    }
+
+    this.updateCountdown(frameDt);
+    this.updateArenaEventsAndShrink(frameDt);
+    this.powerUps.update(
+      frameDt,
+      (ARENA_CONFIG.size * this.arenaScale) / 2,
+      this.matchPhase === 'playing'
+    );
+
+    const fixedDt = ARENA_CONFIG.fixedTimestep;
+    const actorInputs = new Map<VehicleActor, InputState>();
+
+    const allowDrive = !this.inMenu && (this.matchPhase === 'warmup' || this.matchPhase === 'playing');
+
+    for (const actor of this.actors) {
+      if (!actor.alive) continue;
+      if (!allowDrive) {
+        actorInputs.set(actor, { throttle: 0, steer: 0, drift: false, nitro: false, horn: false });
+      } else if (actor.isPlayer) {
+        actorInputs.set(actor, playerInput);
+      } else if (actor.ai) {
+        const opponents = this.actors
+          .filter((o) => o !== actor && o.alive)
+          .map((o) => o.controller);
+        actorInputs.set(actor, actor.ai.computeInput(actor.controller, opponents, frameDt));
+      }
+    }
+
+    while (this.accumulator >= fixedDt) {
+      for (const actor of this.actors) {
+        if (!actor.alive) continue;
+        const inp = actorInputs.get(actor);
+        if (inp) actor.controller.step(inp, fixedDt);
+      }
+      this.physics.step(this.handleVehicleCollision);
+      this.accumulator -= fixedDt;
+    }
+
+    // Sync visuals, power-up pickups, & check eliminations
+    for (const actor of this.actors) {
+      if (!actor.alive) continue;
+      this.syncActorVisual(actor);
+
+      const telemetry = actor.controller.getTelemetry();
+      const inp = actorInputs.get(actor)!;
+      const fx = actor.controller.effects;
+      const auraColor =
+        fx.giant_bumper > 0
+          ? 0xff6b81
+          : fx.heavyweight > 0
+            ? 0xa4b0be
+            : fx.slippery_tyres > 0
+              ? 0x70a1ff
+              : null;
+
+      actor.visual.update(
+        frameDt,
+        telemetry.speed,
+        inp.steer,
+        actor.controller.isNitroActive,
+        actor.controller.isDrifting,
+        actor.controller.isBraking,
+        fx.shield > 0,
+        auraColor
+      );
+
+      if (this.matchPhase === 'playing') {
+        const picked = this.powerUps.checkPickup(
+          telemetry.position.x,
+          telemetry.position.y,
+          telemetry.position.z
+        );
+        if (picked) {
+          this.applyPowerUp(actor, picked);
+        }
+        if (telemetry.position.y < ARENA_CONFIG.eliminationY) {
+          this.eliminateActor(actor);
+        }
+      }
+    }
+
+    const player = this.actors[0];
+    const pPos = player.controller.body.translation();
+    let nearestOtherDriveStrength = 0;
+    for (const actor of this.actors) {
+      if (actor.isPlayer || !actor.alive) continue;
+      const lv = actor.controller.body.linvel();
+      const spd = Math.hypot(lv.x, lv.z);
+      if (spd < 2.0) continue;
+      const ap = actor.controller.body.translation();
+      const dist = Math.hypot(ap.x - pPos.x, ap.z - pPos.z);
+      const strength = Math.max(0, 1 - dist / 38) * Math.min(1, spd / 18);
+      if (strength > nearestOtherDriveStrength) nearestOtherDriveStrength = strength;
+    }
+
+    if (this.inMenu) {
+      this.spectatorAngle += frameDt * 0.22;
+      this.chaseCamera.updateSpectator(frameDt, this.spectatorAngle);
+    } else if (player.alive) {
+      const telemetry = player.controller.getTelemetry();
+      this.audio.updateVehicleAudio(
+        frameDt,
+        telemetry.speed,
+        telemetry.maxSpeed,
+        Math.abs(playerInput.throttle) > 0.05 && allowDrive,
+        player.controller.isDrifting,
+        player.controller.isBraking,
+        player.controller.isNitroActive,
+        playerInput.horn,
+        player.controller.config.hornType,
+        nearestOtherDriveStrength
+      );
+      this.tmpPos.set(telemetry.position.x, telemetry.position.y, telemetry.position.z);
+      this.tmpQuat.copy(player.visual.root.quaternion);
+      this.chaseCamera.update(
+        frameDt,
+        this.tmpPos,
+        this.tmpQuat,
+        telemetry.speed,
+        telemetry.position.y < -1.5
+      );
+      this.hudSpeed.textContent = String(Math.round(telemetry.speed * 3.6));
+      this.hudNitro.style.width = `${Math.max(0, Math.min(100, telemetry.nitroFuel))}%`;
+    } else {
+      this.spectatorAngle += frameDt * 0.25;
+      this.chaseCamera.updateSpectator(frameDt, this.spectatorAngle);
+      this.hudSpeed.textContent = '0';
+    }
+
+    this.arenaScene.update(frameDt);
+    this.renderer.render(this.arenaScene.scene, this.chaseCamera.camera);
+  };
+
+  private handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.chaseCamera.setAspect(w / h);
+  };
+
+  dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('keydown', this.handleGlobalKey);
+    window.removeEventListener('resize', this.handleResize);
+    this.input.dispose();
+    this.audio.dispose();
+    this.physics.dispose();
+    this.renderer.dispose();
+  }
+}

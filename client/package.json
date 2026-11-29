@@ -1,0 +1,25 @@
+{
+  "name": "@khaai/client",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "@khaai/shared": "*",
+    "@types/howler": "^2.2.13",
+    "colyseus.js": "^0.16.22",
+    "firebase": "^13.4.0",
+    "howler": "^2.2.4",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}
