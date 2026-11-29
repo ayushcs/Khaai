@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.mjs",
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --external:colyseus --external:@colyseus/* --external:@dimforge/rapier3d-compat --external:express --external:cors --outfile=dist/index.mjs",
     "start": "node dist/index.mjs",
     "typecheck": "tsc --noEmit"
   },
