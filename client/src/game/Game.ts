@@ -1,13 +1,17 @@
 import * as THREE from 'three';
 import {
   ARENA_CONFIG,
+  ARENA_VEHICLE_IDS,
   DEFAULT_VEHICLE_ID,
   POWERUP_DEFS,
+  RACE_VEHICLE_CONFIGS,
+  RACE_VEHICLE_IDS,
   VEHICLE_CONFIGS,
   getSpawnPoints,
   type InputState,
   type MatchPhase,
   type PowerUpType,
+  type RaceVehicleClassId,
   type VehicleClassId,
 } from '@khaai/shared';
 import { AssetLoader } from '../assets/AssetLoader.js';
@@ -20,6 +24,7 @@ import { MobileControls } from './MobileControls.js';
 import { MultiplayerClient } from '../network/MultiplayerClient.js';
 import { PhysicsWorld } from './PhysicsWorld.js';
 import { PowerUpManager } from './PowerUpManager.js';
+import { RACE_POWERUP_DEFS, RaceCourse } from './RaceCourse.js';
 import { StuntCourse } from './StuntCourse.js';
 import { VehicleController } from './VehicleController.js';
 import { VehicleVisual } from './VehicleVisual.js';
@@ -94,6 +99,8 @@ export class Game {
   private readonly killFeedEl = document.getElementById('kill-feed')!;
   private readonly countdownEl = document.getElementById('countdown-overlay')!;
   private readonly fallBanner = document.getElementById('fall-banner')!;
+  private readonly fallBannerActions = document.getElementById('fall-banner-actions')!;
+  private readonly spectateActionsEl = document.getElementById('spectate-actions')!;
   private readonly garageOverlay = document.getElementById('garage-overlay')!;
   private readonly garageGrid = document.getElementById('garage-grid')!;
   private readonly garageCloseBtn = document.getElementById('garage-close-btn')!;
@@ -112,6 +119,14 @@ export class Game {
   private selectedVehicleId: VehicleClassId = DEFAULT_VEHICLE_ID;
   private isMultiplayer = false;
   private isStuntMode = false;
+  private isRaceMode = false;
+  private raceElapsed = 0;
+  private raceFinished = false;
+  private raceCourse!: RaceCourse;
+  private raceBotWaypoints: Array<{ x: number; z: number }> = [];
+  private raceBotWpIndex = new Map<string, number>();
+  private raceActorProgress = new Map<string, { lap: number; progress: number; finished: boolean }>();
+  private racePlayerLastLap = 1;
   private stuntLevel = 1;
   private stuntElapsed = 0;
   private stuntCleared = false;
@@ -170,6 +185,9 @@ export class Game {
     this.audio = new AudioManager();
     this.powerUps = new PowerUpManager(this.arenaScene.scene);
     this.stuntCourse = new StuntCourse(this.arenaScene.scene, this.physics);
+    this.raceCourse = new RaceCourse(this.arenaScene.scene, this.physics);
+    this.raceCourse.setVisible(false);
+    this.raceBotWaypoints = this.raceCourse.getWaypoints();
 
     this.spawnAllActors();
     this.renderGarageCards();
@@ -259,6 +277,24 @@ export class Game {
     document.getElementById('menu-stunt-btn')!.addEventListener('click', () => {
       this.startStuntRush(1);
     });
+    document.getElementById('menu-race-btn')!.addEventListener('click', () => {
+      this.startRaceMode();
+    });
+    document.getElementById('solo-restart-btn')?.addEventListener('click', () => {
+      if (this.isMultiplayer) return;
+      this.resetMatch();
+      this.startCountdown();
+    });
+    document.getElementById('spectate-restart-btn')?.addEventListener('click', () => {
+      if (this.isMultiplayer) return;
+      this.resetMatch();
+      this.startCountdown();
+    });
+    document.getElementById('solo-spectate-btn')?.addEventListener('click', () => {
+      this.fallBanner.classList.add('hidden');
+      this.fallBannerActions.classList.add('hidden');
+      this.spectateActionsEl.classList.remove('hidden');
+    });
     this.nextLevelBtn.addEventListener('click', () => {
       this.startStuntRush(this.stuntLevel + 1);
     });
@@ -283,6 +319,10 @@ export class Game {
     });
     document.getElementById('settings-change-car-btn')!.addEventListener('click', () => {
       this.settingsOverlay.classList.add('hidden');
+      if (this.matchPhase !== 'warmup') {
+        this.showToast('🚫 Cannot change car once the race/match has started!');
+        return;
+      }
       this.renderGarageCards();
       this.garageOverlay.classList.remove('hidden');
     });
@@ -447,7 +487,10 @@ export class Game {
 
   private renderGarageCards(): void {
     this.garageGrid.innerHTML = '';
-    for (const cfg of Object.values(VEHICLE_CONFIGS)) {
+    const configs = this.isRaceMode
+      ? RACE_VEHICLE_IDS.map((id) => RACE_VEHICLE_CONFIGS[id])
+      : ARENA_VEHICLE_IDS.map((id) => VEHICLE_CONFIGS[id]);
+    for (const cfg of configs) {
       const isSelected = cfg.id === this.selectedVehicleId;
       const card = document.createElement('div');
       card.className = `car-card${isSelected ? ' selected' : ''}`;
@@ -566,23 +609,35 @@ export class Game {
     }
     if (this.matchPhase !== 'warmup') return;
     this.closeGarage();
-    this.respawnAllToRing();
 
-    this.playerKills = 0;
-    this.playerRank = 1;
-    this.matchTimeLeft = 120;
-    this.arenaScale = 1.0;
-    this.physics.setArenaScale(1.0);
-    this.arenaScene.setArenaScale(1.0);
-    this.clearArenaEvent();
-    this.powerUps.reset();
-    this.updateTimerHud();
+    if (this.isRaceMode) {
+      this.placeRacersOnGrid();
+      this.raceCourse.reset();
+      this.raceElapsed = 0;
+      this.raceFinished = false;
+      this.racePlayerLastLap = 1;
+      this.raceActorProgress.clear();
+      this.raceBotWpIndex.clear();
+      this.matchTimerEl.textContent = '00:00';
+      this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
+    } else {
+      this.respawnAllToRing();
+      this.playerKills = 0;
+      this.playerRank = 1;
+      this.matchTimeLeft = 120;
+      this.arenaScale = 1.0;
+      this.physics.setArenaScale(1.0);
+      this.arenaScene.setArenaScale(1.0);
+      this.clearArenaEvent();
+      this.powerUps.reset();
+      this.updateTimerHud();
+    }
 
     this.matchPhase = 'countdown';
     this.countdownTimer = 3.2;
     this.lastCountdownStep = '';
     this.warmupActionsEl.classList.add('hidden');
-    this.phaseStatusEl.textContent = 'GET READY!';
+    this.phaseStatusEl.textContent = this.isRaceMode ? 'ENGINES READY!' : 'GET READY!';
     this.audio.playCountdown();
   }
 
@@ -591,19 +646,33 @@ export class Game {
       this.mp.sendRematch();
       return;
     }
-    this.respawnAllToRing();
-
-    this.matchTimeLeft = 120;
-    this.arenaScale = 1.0;
-    this.physics.setArenaScale(1.0);
-    this.arenaScene.setArenaScale(1.0);
-    this.clearArenaEvent();
-    this.powerUps.reset();
-    this.updateTimerHud();
+    if (this.isRaceMode) {
+      this.placeRacersOnGrid();
+      this.raceCourse.reset();
+      this.raceElapsed = 0;
+      this.raceFinished = false;
+      this.racePlayerLastLap = 1;
+      this.raceActorProgress.clear();
+      this.raceBotWpIndex.clear();
+      this.matchTimerEl.textContent = '00:00';
+      this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
+      this.phaseStatusEl.textContent = 'PICK A RACE CAR & HIT READY!';
+    } else {
+      this.respawnAllToRing();
+      this.matchTimeLeft = 120;
+      this.arenaScale = 1.0;
+      this.physics.setArenaScale(1.0);
+      this.arenaScene.setArenaScale(1.0);
+      this.clearArenaEvent();
+      this.powerUps.reset();
+      this.updateTimerHud();
+    }
 
     this.killFeedEl.innerHTML = '';
     this.winnerOverlay.classList.add('hidden');
     this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     this.countdownEl.classList.add('hidden');
     this.warmupActionsEl.classList.remove('hidden');
 
@@ -831,9 +900,13 @@ export class Game {
         stepLabel = 'BEGIN!';
         this.matchPhase = 'playing';
         this.beginBannerTimer = 0.9;
-        this.physics.setWarmupWallsEnabled(false);
-        this.arenaScene.setWarmupBarriersVisible(false);
-        this.phaseStatusEl.textContent = 'BATTLE! PUSH THEM OFF!';
+        if (!this.isRaceMode) {
+          this.physics.setWarmupWallsEnabled(false);
+          this.arenaScene.setWarmupBarriersVisible(false);
+        }
+        this.phaseStatusEl.textContent = this.isRaceMode
+          ? 'RACE! STAY ON ASPHALT!'
+          : 'BATTLE! PUSH THEM OFF!';
       } else if (this.countdownTimer <= 1.15) {
         stepLabel = '1';
       } else if (this.countdownTimer <= 2.15) {
@@ -880,6 +953,7 @@ export class Game {
       this.audio.playSlammed();
       this.audio.stopVehicleLoops();
       this.fallBanner.classList.remove('hidden');
+      this.fallBannerActions.classList.toggle('hidden', this.isMultiplayer);
     } else if (killer?.isPlayer) {
       this.playerKills += 1;
       this.audio.playGonnaCry();
@@ -898,6 +972,8 @@ export class Game {
       this.winnerStatsEl.textContent = `Rank: #${this.playerRank}   |   KOs: ${this.playerKills}`;
       this.winnerOverlay.classList.remove('hidden');
       this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     }
   }
 
@@ -909,6 +985,10 @@ export class Game {
     while (this.killFeedEl.children.length > 5) {
       this.killFeedEl.lastElementChild?.remove();
     }
+    window.setTimeout(() => {
+      item.classList.add('fade-out');
+      window.setTimeout(() => item.remove(), 320);
+    }, 4200);
   }
 
   private updateAliveHud(): void {
@@ -949,9 +1029,29 @@ export class Game {
     }
   }
 
+  private getPlayerNickname(): string {
+    const typed = this.mpNameInput.value.trim();
+    if (typed) return typed;
+    const pool = [
+      'TurboTiger',
+      'DriftKing',
+      'NitroFox',
+      'RoadBlazer',
+      'ApexWolf',
+      'DesiRacer',
+      'SpeedViper',
+      'CrashBandit',
+      'VortexKid',
+      'NeonRacer',
+    ];
+    const randomName = `${pool[Math.floor(Math.random() * pool.length)]}${Math.floor(10 + Math.random() * 89)}`;
+    this.mpNameInput.value = randomName;
+    return randomName;
+  }
+
   private async handleCreateRoom(): Promise<void> {
     this.mpErrorEl.classList.add('hidden');
-    const name = this.mpNameInput.value.trim() || 'Driver';
+    const name = this.getPlayerNickname();
     try {
       await this.mp.createRoom(name, this.selectedVehicleId);
       this.enterMultiplayerRoom();
@@ -962,7 +1062,7 @@ export class Game {
 
   private async handleJoinByCode(): Promise<void> {
     this.mpErrorEl.classList.add('hidden');
-    const name = this.mpNameInput.value.trim() || 'Driver';
+    const name = this.getPlayerNickname();
     const code = this.mpCodeInput.value.trim();
     const pwd = this.mpPasswordInput.value.trim();
     if (!code) {
@@ -979,7 +1079,7 @@ export class Game {
 
   private async joinExistingRoom(roomId: string): Promise<void> {
     this.mpErrorEl.classList.add('hidden');
-    const name = this.mpNameInput.value.trim() || 'Driver';
+    const name = this.getPlayerNickname();
     const pwd = this.mpPasswordInput.value.trim();
     try {
       await this.mp.joinById(roomId, name, this.selectedVehicleId, pwd);
@@ -1104,6 +1204,8 @@ export class Game {
     this.hudOverlay.classList.add('hidden');
     this.winnerOverlay.classList.add('hidden');
     this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     this.countdownEl.classList.add('hidden');
     this.menuOverlay.classList.remove('hidden');
 
@@ -1130,6 +1232,8 @@ export class Game {
     this.stuntClearOverlay.classList.add('hidden');
     this.winnerOverlay.classList.add('hidden');
     this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     this.hudOverlay.classList.remove('hidden');
     this.hudInfoBtn.classList.add('hidden');
     this.exitRoomBtn.classList.remove('hidden');
@@ -1165,6 +1269,141 @@ export class Game {
     this.matchTimerEl.textContent = '00:00';
   }
 
+  private async rebuildActorClass(actor: VehicleActor, classId: VehicleClassId): Promise<void> {
+    if (actor.classId === classId) return;
+    const pos = actor.controller.body.translation();
+    const spawnPos = { x: pos.x, y: Math.max(1.5, pos.y + 0.3), z: pos.z };
+    this.colliderToActor.delete(actor.controller.collider.handle);
+    this.physics.world.removeRigidBody(actor.controller.body);
+    this.arenaScene.scene.remove(actor.visual.root);
+
+    const config = VEHICLE_CONFIGS[classId];
+    const newController = new VehicleController(this.physics, config, spawnPos, 0);
+    const newVisual = new VehicleVisual(config, this.assetLoader, actor.name, actor.isPlayer);
+    this.arenaScene.scene.add(newVisual.root);
+
+    actor.classId = classId;
+    actor.controller = newController;
+    actor.visual = newVisual;
+    this.colliderToActor.set(newController.collider.handle, actor);
+    await newVisual.ready;
+    this.syncActorVisual(actor);
+  }
+
+  private placeRacersOnGrid(): void {
+    const grid = this.raceCourse.getStartGrid(6);
+    for (let i = 0; i < this.actors.length; i++) {
+      const actor = this.actors[i];
+      if (i < 6) {
+        const slot = grid[i];
+        actor.alive = true;
+        actor.visual.root.visible = true;
+        actor.controller.reset({ x: slot.x, y: slot.y, z: slot.z }, slot.yaw);
+        this.syncActorVisual(actor);
+      } else {
+        actor.alive = false;
+        actor.visual.root.visible = false;
+      }
+    }
+    const player = this.actors[0];
+    if (player) {
+      this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+    }
+  }
+
+  private startRaceMode(): void {
+    this.isMultiplayer = false;
+    this.isStuntMode = false;
+    this.isRaceMode = true;
+    this.inMenu = false;
+    this.raceElapsed = 0;
+    this.raceFinished = false;
+    this.racePlayerLastLap = 1;
+    this.raceActorProgress.clear();
+    this.raceBotWpIndex.clear();
+
+    this.menuOverlay.classList.add('hidden');
+    this.stuntClearOverlay.classList.add('hidden');
+    this.winnerOverlay.classList.add('hidden');
+    this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
+    this.hudOverlay.classList.remove('hidden');
+    this.hudInfoBtn.classList.add('hidden');
+    this.exitRoomBtn.classList.remove('hidden');
+    this.warmupActionsEl.classList.remove('hidden');
+    this.mobileControls.setStuntMode(false);
+
+    // Hide battle arena & show race course
+    this.arenaScene.setPlatformVisible(false);
+    this.arenaScene.setWarmupBarriersVisible(false);
+    this.physics.setArenaEnabled(false);
+    this.physics.setWarmupWallsEnabled(false);
+    this.powerUps.reset();
+    this.killFeedEl.innerHTML = '';
+
+    this.raceCourse.reset();
+    this.raceCourse.setVisible(true);
+
+    // Ensure player & 5 bots use race-exclusive cars (no heavy trucks)
+    if (!RACE_VEHICLE_IDS.includes(this.selectedVehicleId as RaceVehicleClassId)) {
+      this.selectedVehicleId = 'sports_car';
+    }
+    const player = this.actors[0];
+    if (player && player.classId !== this.selectedVehicleId) {
+      void this.rebuildActorClass(player, this.selectedVehicleId);
+    }
+    for (let i = 1; i < 6 && i < this.actors.length; i++) {
+      const bot = this.actors[i];
+      if (!RACE_VEHICLE_IDS.includes(bot.classId as RaceVehicleClassId)) {
+        const pick = RACE_VEHICLE_IDS[i % RACE_VEHICLE_IDS.length];
+        void this.rebuildActorClass(bot, pick);
+      }
+    }
+
+    this.placeRacersOnGrid();
+    this.matchPhase = 'warmup';
+    this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
+    this.phaseStatusEl.textContent = 'PICK A RACE CAR & HIT READY!';
+    this.matchTimerEl.textContent = '00:00';
+    this.renderGarageCards();
+    this.openGarage();
+  }
+
+  private computeRaceBotInput(actor: VehicleActor): InputState {
+    if (this.raceBotWaypoints.length === 0) {
+      return { throttle: 0, steer: 0, drift: false, nitro: false, horn: false };
+    }
+    const pos = actor.controller.body.translation();
+    let wpIdx = this.raceBotWpIndex.get(actor.id) ?? 0;
+    const wp = this.raceBotWaypoints[wpIdx];
+    const dist = Math.hypot(wp.x - pos.x, wp.z - pos.z);
+    if (dist < 14) {
+      wpIdx = (wpIdx + 1) % this.raceBotWaypoints.length;
+      this.raceBotWpIndex.set(actor.id, wpIdx);
+    }
+    const target = this.raceBotWaypoints[wpIdx];
+    const rot = actor.controller.body.rotation();
+    this.tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(this.tmpQuat);
+    const curYaw = Math.atan2(fwd.x, fwd.z);
+    const desiredYaw = Math.atan2(target.x - pos.x, target.z - pos.z);
+    let diff = desiredYaw - curYaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+
+    const steer = THREE.MathUtils.clamp(diff * 1.9, -1, 1);
+    const sharpTurn = Math.abs(diff) > 0.65;
+    const useNitro = !sharpTurn && actor.controller.nitroFuel > 35;
+    return {
+      throttle: sharpTurn ? 0.72 : 1,
+      steer,
+      drift: Math.abs(diff) > 0.95,
+      nitro: useNitro,
+      horn: false,
+    };
+  }
+
   private exitSoloToMenu(): void {
     this.inMenu = true;
     this.audio.stopVehicleLoops();
@@ -1175,6 +1414,12 @@ export class Game {
       this.arenaScene.setPlatformVisible(true);
       this.physics.setArenaEnabled(true);
       this.mobileControls.setStuntMode(false);
+    }
+    if (this.isRaceMode) {
+      this.isRaceMode = false;
+      this.raceCourse.setVisible(false);
+      this.arenaScene.setPlatformVisible(true);
+      this.physics.setArenaEnabled(true);
     }
     this.resetMatch();
     this.exitRoomBtn.classList.add('hidden');
@@ -1380,6 +1625,8 @@ export class Game {
       this.readyBtn.textContent = localPlayerState?.ready ? 'CANCEL READY' : 'READY TO BATTLE!';
       this.winnerOverlay.classList.add('hidden');
       this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     } else if (state.phase === 'countdown') {
       this.phaseStatusEl.textContent = 'GET READY!';
     } else if (state.phase === 'playing') {
@@ -1391,6 +1638,8 @@ export class Game {
       this.winnerStatsEl.textContent = `Rank: #${rank}   |   KOs: ${kills}`;
       this.winnerOverlay.classList.remove('hidden');
       this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     }
 
     // Sync powerups
@@ -1434,6 +1683,8 @@ export class Game {
       this.hudSpeed.textContent = String(Math.round(localPlayerState.speed * 3.6));
       this.hudNitro.style.width = `${Math.max(0, Math.min(100, localPlayerState.nitroFuel))}%`;
       this.fallBanner.classList.add('hidden');
+    this.fallBannerActions.classList.add('hidden');
+    this.spectateActionsEl.classList.add('hidden');
     } else {
       if (state.phase === 'playing') this.fallBanner.classList.remove('hidden');
       this.spectatorAngle += frameDt * 0.25;
@@ -1573,6 +1824,161 @@ export class Game {
         this.hudSpeed.textContent = String(Math.round(telemetry.speed * 3.6));
         this.hudNitro.style.width = `${Math.max(0, Math.min(100, telemetry.nitroFuel))}%`;
       }
+      this.arenaScene.update(frameDt);
+      this.renderer.render(this.arenaScene.scene, this.chaseCamera.camera);
+      return;
+    }
+
+    if (this.isRaceMode) {
+      this.updateCountdown(frameDt);
+      this.raceCourse.update(frameDt);
+
+      const canDrive = this.matchPhase === 'playing' && !this.raceFinished;
+      if (canDrive) {
+        this.raceElapsed += frameDt;
+        const total = Math.floor(this.raceElapsed);
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        this.matchTimerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      const raceInputs = new Map<VehicleActor, InputState>();
+      for (const actor of this.actors) {
+        if (!actor.alive) continue;
+        if (!canDrive) {
+          raceInputs.set(actor, { throttle: 0, steer: 0, drift: false, nitro: false, horn: false });
+        } else if (actor.isPlayer) {
+          raceInputs.set(actor, playerInput);
+        } else {
+          raceInputs.set(actor, this.computeRaceBotInput(actor));
+        }
+      }
+
+      while (this.accumulator >= fixedDt) {
+        for (const actor of this.actors) {
+          if (!actor.alive) continue;
+          const pos = actor.controller.body.translation();
+          actor.controller.envOnGrass = !this.raceCourse.isOnAsphalt(pos.x, pos.z);
+          const inp = raceInputs.get(actor) ?? { throttle: 0, steer: 0, drift: false, nitro: false, horn: false };
+          actor.controller.step(inp, fixedDt);
+
+          if (canDrive) {
+            const picked = this.raceCourse.checkPowerUpCollection(pos.x, pos.z);
+            if (picked) {
+              const def = RACE_POWERUP_DEFS[picked];
+              if (picked === 'speed_boost') {
+                actor.controller.effects.speed_boost = def.durationSec;
+              } else if (picked === 'nitro_refill') {
+                actor.controller.nitroFuel = actor.controller.config.nitroMaxFuel;
+              } else if (picked === 'shield') {
+                actor.controller.effects.shield = def.durationSec;
+              } else if (picked === 'giant_bumper') {
+                actor.controller.effects.giant_bumper = def.durationSec;
+              } else if (picked === 'shockwave') {
+                for (const other of this.actors) {
+                  if (other === actor || !other.alive) continue;
+                  const oPos = other.controller.body.translation();
+                  const dx = oPos.x - pos.x;
+                  const dz = oPos.z - pos.z;
+                  const dist = Math.hypot(dx, dz);
+                  if (dist > 0.1 && dist < 16) {
+                    const force = (1 - dist / 16) * 28;
+                    other.controller.applyKnockback((dx / dist) * force, 4, (dz / dist) * force, 0.35, actor.id);
+                  }
+                }
+              }
+              if (actor.isPlayer) {
+                this.showToast(`${def.icon} ${def.label}`);
+              }
+            }
+
+            const lapRes = this.raceCourse.updateLapProgress(actor.id, pos.x, pos.z);
+            this.raceActorProgress.set(actor.id, lapRes);
+            if (actor.isPlayer) {
+              if (lapRes.lap > this.racePlayerLastLap && !lapRes.finished) {
+                this.racePlayerLastLap = lapRes.lap;
+                this.showToast(
+                  lapRes.lap === RaceCourse.TOTAL_LAPS
+                    ? '🔥 FINAL LAP!'
+                    : `🏁 LAP ${lapRes.lap} / ${RaceCourse.TOTAL_LAPS}!`
+                );
+              }
+              if (lapRes.finished && !this.raceFinished) {
+                this.raceFinished = true;
+                this.matchPhase = 'ended';
+                this.audio.stopVehicleLoops();
+              }
+            }
+          }
+        }
+        this.physics.step(canDrive ? this.handleVehicleCollision : undefined);
+        this.accumulator -= fixedDt;
+      }
+
+      // Update race standings HUD
+      const racers = this.actors.filter((a) => a.alive);
+      racers.sort((a, b) => {
+        const pa = this.raceActorProgress.get(a.id);
+        const pb = this.raceActorProgress.get(b.id);
+        const sa = (pa?.finished ? 1000 : 0) + (pa?.lap ?? 1) * 10 + (pa?.progress ?? 0);
+        const sb = (pb?.finished ? 1000 : 0) + (pb?.lap ?? 1) * 10 + (pb?.progress ?? 0);
+        return sb - sa;
+      });
+      const player = this.actors[0];
+      const playerPosIdx = Math.max(1, racers.indexOf(player) + 1);
+      const playerLap = Math.min(RaceCourse.TOTAL_LAPS, this.raceActorProgress.get(player?.id ?? '')?.lap ?? 1);
+      this.aliveCountEl.textContent = `LAP ${playerLap} / ${RaceCourse.TOTAL_LAPS}  |  POS: ${playerPosIdx} / ${racers.length}`;
+
+      if (this.raceFinished && this.winnerOverlay.classList.contains('hidden')) {
+        const ordinal = ['1st', '2nd', '3rd', '4th', '5th', '6th'][playerPosIdx - 1] ?? `#${playerPosIdx}`;
+        this.winnerNameEl.textContent = playerPosIdx === 1 ? '🏆 YOU WIN THE RACE!' : `FINISHED ${ordinal}!`;
+        this.winnerStatsEl.textContent = `Position: ${ordinal} / ${racers.length}   |   Time: ${this.matchTimerEl.textContent}`;
+        this.winnerOverlay.classList.remove('hidden');
+      }
+
+      for (const actor of racers) {
+        this.syncActorVisual(actor);
+        const inp = raceInputs.get(actor) ?? { throttle: 0, steer: 0, drift: false, nitro: false, horn: false };
+        const t = actor.controller.getTelemetry();
+        actor.visual.update(
+          frameDt,
+          t.speed,
+          inp.steer,
+          actor.controller.isNitroActive,
+          actor.controller.isDrifting,
+          actor.controller.isBraking,
+          false,
+          null
+        );
+      }
+
+      if (player?.alive) {
+        const t = player.controller.getTelemetry();
+        const rot = player.controller.body.rotation();
+        this.tmpPos.set(t.position.x, t.position.y, t.position.z);
+        this.tmpQuat.set(rot.x, rot.y, rot.z, rot.w);
+        this.chaseCamera.update(frameDt, this.tmpPos, this.tmpQuat, t.speed, false);
+        this.audio.updateVehicleAudio(
+          frameDt,
+          t.speed,
+          t.maxSpeed,
+          Math.abs(playerInput.throttle) > 0.05 && canDrive,
+          player.controller.isDrifting,
+          player.controller.isBraking,
+          player.controller.isNitroActive,
+          playerInput.horn,
+          player.controller.config.hornType,
+          0
+        );
+        this.hudSpeed.textContent = String(Math.round(t.speed * 3.6));
+        this.hudNitro.style.width = `${Math.max(0, Math.min(100, t.nitroFuel))}%`;
+        if (canDrive && player.controller.envOnGrass && player.controller.effects.speed_boost <= 0) {
+          this.phaseStatusEl.textContent = '🌿 OFF-ROAD GRASS — SLOWED!';
+        } else if (canDrive) {
+          this.phaseStatusEl.textContent = '🏎️ RACE! STAY ON ASPHALT!';
+        }
+      }
+
       this.arenaScene.update(frameDt);
       this.renderer.render(this.arenaScene.scene, this.chaseCamera.camera);
       return;

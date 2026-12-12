@@ -22,8 +22,10 @@ export class VehicleController {
     giant_bumper: 0,
     heavyweight: 0,
     slippery_tyres: 0,
+    speed_boost: 0,
   };
   public envSlipperyFloor = false;
+  public envOnGrass = false;
 
   private knockbackTimer = 0;
   private jumpCooldown = 0;
@@ -67,7 +69,9 @@ export class VehicleController {
     this.effects.giant_bumper = 0;
     this.effects.heavyweight = 0;
     this.effects.slippery_tyres = 0;
+    this.effects.speed_boost = 0;
     this.envSlipperyFloor = false;
+    this.envOnGrass = false;
   }
 
   getEffectivePushPower(): number {
@@ -105,6 +109,7 @@ export class VehicleController {
     if (this.effects.giant_bumper > 0) this.effects.giant_bumper = Math.max(0, this.effects.giant_bumper - dt);
     if (this.effects.heavyweight > 0) this.effects.heavyweight = Math.max(0, this.effects.heavyweight - dt);
     if (this.effects.slippery_tyres > 0) this.effects.slippery_tyres = Math.max(0, this.effects.slippery_tyres - dt);
+    if (this.effects.speed_boost > 0) this.effects.speed_boost = Math.max(0, this.effects.speed_boost - dt);
 
     const rot = this.body.rotation();
     this.quat.set(rot.x, rot.y, rot.z, rot.w);
@@ -143,8 +148,17 @@ export class VehicleController {
     const speedAbs = Math.hypot(vForward, vLateral);
 
     if (this.isGrounded) {
-      const topSpeed =
+      let topSpeed =
         this.config.maxSpeed + (this.isNitroActive ? this.config.nitroBonusSpeed : 0);
+      let accelMult = 1.0;
+
+      if (this.effects.speed_boost > 0) {
+        topSpeed *= 1.65;
+        accelMult *= 1.8;
+      } else if (this.envOnGrass) {
+        topSpeed *= 0.56;
+        accelMult *= 0.62;
+      }
 
       this.isBraking = effectiveThrottle < -0.05 && vForward > 0.5;
       const isHandbrakeDrift = input.drift && speedAbs > 4.5;
@@ -152,9 +166,16 @@ export class VehicleController {
       let nextForward = vForward;
       if (effectiveThrottle > 0.05) {
         const accel =
-          this.config.acceleration + (this.isNitroActive ? this.config.nitroAcceleration : 0);
+          (this.config.acceleration + (this.isNitroActive ? this.config.nitroAcceleration : 0)) *
+          accelMult;
         nextForward += effectiveThrottle * accel * dt;
-        nextForward = Math.min(nextForward, topSpeed);
+        if (nextForward > topSpeed) {
+          // Smoothly bleed excess speed when entering grass instead of instant snap
+          nextForward =
+            this.envOnGrass && this.effects.speed_boost <= 0
+              ? THREE.MathUtils.lerp(nextForward, topSpeed, Math.min(1, dt * 4.0))
+              : topSpeed;
+        }
       } else if (effectiveThrottle < -0.05) {
         // Strong dedicated brake when moving forward; smooth reverse once slowed down
         const accel = this.isBraking
@@ -171,7 +192,7 @@ export class VehicleController {
         nextForward *= Math.exp(-0.9 * dt);
       }
 
-      // Arcade lateral grip: loose & slidey during handbrake drift, slippery tyres, or icy floor
+      // Arcade lateral grip: loose & slidey during handbrake drift, slippery tyres, icy floor, or grass
       let effectiveGrip = isHandbrakeDrift
         ? this.config.lateralGrip * 0.18
         : Math.abs(input.steer) > 0.5 && speedAbs > 16
@@ -179,6 +200,9 @@ export class VehicleController {
           : this.config.lateralGrip;
       if (this.effects.slippery_tyres > 0 || this.envSlipperyFloor) {
         effectiveGrip *= 0.35;
+      }
+      if (this.envOnGrass && this.effects.speed_boost <= 0) {
+        effectiveGrip *= 0.72;
       }
 
       const gripFactor = Math.exp(-effectiveGrip * dt);
@@ -211,10 +235,10 @@ export class VehicleController {
       const targetYawRate =
         input.steer * this.config.turnSpeed * driftTurnMult * steerFactor * dirSign;
 
-      // Keep pitch & roll upright so toy cars don't flip upside-down on flat ground
+      // Gentle roll stabilization while allowing natural pitch on hills and ramps
       this.euler.setFromQuaternion(this.quat, 'YXZ');
-      const tiltRestoreX = -this.euler.x * 10;
-      const tiltRestoreZ = -this.euler.z * 10;
+      const tiltRestoreX = Math.abs(this.euler.x) > 0.5 ? -this.euler.x * 5 : -this.euler.x * 1.2;
+      const tiltRestoreZ = -this.euler.z * 9;
 
       this.body.setAngvel(
         {

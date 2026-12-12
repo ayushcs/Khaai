@@ -342,10 +342,10 @@ export class ArenaScene {
 
     for (let i = 0; i < peakCount; i++) {
       const angle = (i / peakCount) * Math.PI * 2 + (i % 3) * 0.08;
-      // Keep canyon walls well clear of both the 60x60 arena and long Stunt Rush courses
-      const dist = 195 + (i % 4) * 32;
-      const height = 75 + (i % 5) * 26;
-      const radius = 26 + (i % 3) * 10;
+      // Keep canyon walls far outside both the 60x60 arena and long Stunt Rush courses
+      const dist = 250 + (i % 4) * 35;
+      const height = 85 + (i % 5) * 28;
+      const radius = 28 + (i % 3) * 10;
 
       this.dummy.position.set(
         Math.cos(angle) * dist,

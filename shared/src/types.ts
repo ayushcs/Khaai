@@ -1,4 +1,11 @@
-export type VehicleClassId = 'hatchback' | 'monster_truck' | 'sports_car' | 'indian_truck';
+export type VehicleClassId =
+  | 'hatchback'
+  | 'monster_truck'
+  | 'sports_car'
+  | 'indian_truck'
+  | 'hyper_gt'
+  | 'rally_turbo'
+  | 'drift_coupe';
 
 export type MatchPhase = 'warmup' | 'countdown' | 'playing' | 'ended';
 

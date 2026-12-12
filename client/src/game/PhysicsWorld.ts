@@ -104,9 +104,15 @@ export class PhysicsWorld {
     const body = this.world.createRigidBody(bodyDesc);
 
     const { width, height, length } = config.dimensions;
-    const colliderDesc = RAPIER.ColliderDesc.cuboid(width / 2, height / 2, length / 2)
+    const bevel = 0.18;
+    const colliderDesc = RAPIER.ColliderDesc.roundCuboid(
+      Math.max(0.2, width / 2 - bevel),
+      Math.max(0.2, height / 2 - bevel),
+      Math.max(0.2, length / 2 - bevel),
+      bevel
+    )
       .setMass(config.mass)
-      .setFriction(0.08)
+      .setFriction(0.05)
       .setRestitution(0.65)
       .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS);
 

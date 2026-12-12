@@ -23,6 +23,7 @@
           <div class="menu-buttons">
             <button id="menu-mp-btn" class="menu-btn primary" type="button">🌐 PLAY MULTIPLAYER</button>
             <button id="menu-play-btn" class="menu-btn" type="button">🤖 SOLO VS BOTS</button>
+            <button id="menu-race-btn" class="menu-btn" type="button">🏎️ RACE MODE (3 LAPS)</button>
             <button id="menu-stunt-btn" class="menu-btn" type="button">🏁 STUNT RUSH</button>
             <button id="menu-garage-btn" class="menu-btn" type="button">🚗 VEHICLE GARAGE</button>
             <button id="menu-howto-btn" class="menu-btn" type="button">❓ HOW TO PLAY</button>
@@ -39,6 +40,7 @@
             <button id="hud-settings-btn" class="mute-btn" type="button" title="Settings">⚙️</button>
             <button id="fullscreen-btn" class="mute-btn" type="button" title="Toggle Fullscreen">⛶</button>
             <button id="hud-info-btn" class="mute-btn hidden" type="button" title="Room & Players">👥</button>
+            <button id="hud-edit-controls-btn" class="mute-btn hidden" type="button" title="Move Mobile Controls">✋</button>
             <button id="exit-room-btn" class="exit-room-btn hidden" type="button" title="Exit to Main Menu">🚪</button>
           </div>
           <div class="controls-hint">
@@ -57,6 +59,9 @@
           <div id="event-banner" class="event-banner hidden"></div>
           <div class="action-row" id="warmup-actions">
             <button id="ready-btn" class="ready-btn" type="button">READY TO BATTLE!</button>
+          </div>
+          <div class="action-row hidden" id="spectate-actions">
+            <button id="spectate-restart-btn" class="ready-btn" type="button">🔄 RESTART MATCH</button>
           </div>
         </div>
 
@@ -102,9 +107,20 @@
         <!-- Huge Global Countdown (3, 2, 1, BEGIN!) -->
         <div id="countdown-overlay" class="countdown-overlay hidden">3</div>
 
+        <!-- Mobile Layout Edit Toolbar -->
+        <div id="mobile-edit-bar" class="mobile-edit-bar hidden">
+          <span>✋ DRAG ANY CONTROL TO MOVE</span>
+          <button id="mobile-edit-reset-btn" class="edit-bar-btn" type="button">RESET</button>
+          <button id="mobile-edit-done-btn" class="edit-bar-btn primary" type="button">DONE</button>
+        </div>
+
         <!-- Elimination / Spectator Notice -->
         <div id="fall-banner" class="fall-banner hidden">
-          YOU GOT SLAMMED! SPECTATING...
+          <div id="fall-banner-text">YOU GOT SLAMMED! SPECTATING...</div>
+          <div id="fall-banner-actions" class="fall-banner-actions hidden">
+            <button id="solo-restart-btn" class="fall-action-btn primary" type="button">🔄 RESTART NOW</button>
+            <button id="solo-spectate-btn" class="fall-action-btn" type="button">👀 KEEP SPECTATING</button>
+          </div>
         </div>
 
         <!-- Stunt Level Clear Modal -->
@@ -138,7 +154,7 @@
           </div>
           <div class="mp-section">
             <label class="mp-label">Your Nickname</label>
-            <input id="mp-name-input" class="mp-input" type="text" maxlength="14" value="Driver" placeholder="Enter nickname" />
+            <input id="mp-name-input" class="mp-input" type="text" maxlength="14" value="" placeholder="Enter nickname (or random)" />
           </div>
           <div class="mp-actions">
             <button id="mp-create-btn" class="menu-btn primary" type="button">➕ CREATE ROOM (8 MAX)</button>
