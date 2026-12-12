@@ -62,9 +62,13 @@ body,
 }
 
 .menu-buttons {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+#menu-mp-btn {
+  grid-column: 1 / -1;
 }
 
 .menu-btn {
@@ -1258,6 +1262,33 @@ body.is-mobile-device #setting-touch-row {
   cursor: grab;
   pointer-events: auto !important;
   touch-action: none;
+}
+
+.race-standings-pill {
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #f8fafc;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.race-minimap {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 25;
 }
 
 .hidden {

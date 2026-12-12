@@ -130,8 +130,13 @@ export class RaceCourse {
     this.buildTrackData();
     this.buildGrassAndGuardrails();
     this.buildAsphaltAndCurbs();
+    this.buildTrackWallsPostersAndScenery();
     this.buildStartFinishArch();
     this.buildPowerUps();
+  }
+
+  getCenterlinePoints(): Array<{ x: number; z: number }> {
+    return this.centerline.map((p) => ({ x: p.x, z: p.z }));
   }
 
   private buildTrackData(): void {
@@ -189,107 +194,284 @@ export class RaceCourse {
   }
 
   private buildGrassAndGuardrails(): void {
-    // Lush green grass ground plane (visual at y = -0.04, flat physics surface at y = 0)
-    const arenaHalfW = 104;
-    const arenaHalfD = 82;
+    const n = this.centerline.length;
+    const hw = this.halfWidth;
+    const grassOuter = hw + 8.5; // 8.5 units of grass on BOTH sides of the asphalt
 
-    const grassCanvas = document.createElement('canvas');
-    grassCanvas.width = 256;
-    grassCanvas.height = 256;
-    const ctx = grassCanvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#2d8a4e';
-      ctx.fillRect(0, 0, 256, 256);
-      // Subtle mowed grass stripes for speed perception
-      ctx.fillStyle = '#339957';
-      ctx.fillRect(0, 0, 128, 256);
-      ctx.fillStyle = 'rgba(255,255,255,0.03)';
-      for (let i = 0; i < 60; i++) {
-        ctx.fillRect((i * 37) % 256, (i * 71) % 256, 4, 4);
+    // Build grass shoulder ribbons on both sides of the track (not an open flat field!)
+    const grassPositions: number[] = [];
+    const grassColors: number[] = [];
+    const grassIndices: number[] = [];
+
+    for (let i = 0; i <= n; i++) {
+      const pt = this.centerline[i % n];
+      const rx = -pt.tz;
+      const rz = pt.tx;
+
+      // Left grass: [-grassOuter, -hw], Right grass: [+hw, +grassOuter]
+      grassPositions.push(pt.x - rx * grassOuter, -0.02, pt.z - rz * grassOuter);
+      grassPositions.push(pt.x - rx * hw, -0.02, pt.z - rz * hw);
+      grassPositions.push(pt.x + rx * hw, -0.02, pt.z + rz * hw);
+      grassPositions.push(pt.x + rx * grassOuter, -0.02, pt.z + rz * grassOuter);
+
+      const stripe = Math.floor(i / 2) % 2 === 0;
+      const gR = stripe ? 0.16 : 0.2;
+      const gG = stripe ? 0.54 : 0.62;
+      const gB = stripe ? 0.28 : 0.33;
+      for (let k = 0; k < 4; k++) {
+        grassColors.push(gR, gG, gB);
       }
     }
-    const grassTex = new THREE.CanvasTexture(grassCanvas);
-    grassTex.wrapS = THREE.RepeatWrapping;
-    grassTex.wrapT = THREE.RepeatWrapping;
-    grassTex.repeat.set(16, 13);
 
-    const grassGeo = new THREE.PlaneGeometry(arenaHalfW * 2, arenaHalfD * 2);
-    grassGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < n; i++) {
+      const b = i * 4;
+      const nb = (i + 1) * 4;
+      // Left grass strip
+      grassIndices.push(b + 0, nb + 0, b + 1, b + 1, nb + 0, nb + 1);
+      // Right grass strip
+      grassIndices.push(b + 2, nb + 2, b + 3, b + 3, nb + 2, nb + 3);
+    }
+
+    const grassGeo = new THREE.BufferGeometry();
+    grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(grassPositions, 3));
+    grassGeo.setAttribute('color', new THREE.Float32BufferAttribute(grassColors, 3));
+    grassGeo.setIndex(grassIndices);
+    grassGeo.computeVertexNormals();
     const grassMat = new THREE.MeshStandardMaterial({
-      map: grassTex,
+      vertexColors: true,
       roughness: 0.9,
       metalness: 0.02,
+      side: THREE.DoubleSide,
     });
     const grassMesh = new THREE.Mesh(grassGeo, grassMat);
-    grassMesh.position.y = -0.04;
     grassMesh.receiveShadow = true;
     this.group.add(grassMesh);
+
+    // Elevated deck underside slab beneath the track corridor
+    const deckPositions: number[] = [];
+    const deckIndices: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const pt = this.centerline[i % n];
+      const rx = -pt.tz;
+      const rz = pt.tx;
+      deckPositions.push(pt.x - rx * (grassOuter + 0.6), -1.2, pt.z - rz * (grassOuter + 0.6));
+      deckPositions.push(pt.x + rx * (grassOuter + 0.6), -1.2, pt.z + rz * (grassOuter + 0.6));
+    }
+    for (let i = 0; i < n; i++) {
+      const b = i * 2;
+      const nb = (i + 1) * 2;
+      deckIndices.push(b, b + 1, nb, b + 1, nb + 1, nb);
+    }
+    const deckGeo = new THREE.BufferGeometry();
+    deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3));
+    deckGeo.setIndex(deckIndices);
+    deckGeo.computeVertexNormals();
+    const deckMesh = new THREE.Mesh(
+      deckGeo,
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8, side: THREE.DoubleSide })
+    );
+    this.group.add(deckMesh);
 
     // Single seamless flat ground collider so vehicles never snag on track seams
     const groundBody = this.physics.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(0, -1.0, 0)
     );
     const groundCol = this.physics.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(arenaHalfW, 1.0, arenaHalfD)
+      RAPIER.ColliderDesc.cuboid(120, 1.0, 95)
         .setFriction(0.15)
         .setRestitution(0.2),
       groundBody
     );
     this.bodies.push(groundBody);
     this.colliders.push(groundCol);
+  }
 
-    // Outer guardrail walls (Rapier fixed colliders with restitution = 0.65) + visual barriers
-    const wallThick = 1.4;
-    const wallHeight = 5.0;
-    const wallSpecs: Array<{ x: number; z: number; hx: number; hz: number }> = [
-      { x: 0, z: -arenaHalfD + wallThick * 0.5, hx: arenaHalfW, hz: wallThick * 0.5 },
-      { x: 0, z: arenaHalfD - wallThick * 0.5, hx: arenaHalfW, hz: wallThick * 0.5 },
-      { x: -arenaHalfW + wallThick * 0.5, z: 0, hx: wallThick * 0.5, hz: arenaHalfD },
-      { x: arenaHalfW - wallThick * 0.5, z: 0, hx: wallThick * 0.5, hz: arenaHalfD },
-    ];
+  private buildTrackWallsPostersAndScenery(): void {
+    const n = this.centerline.length;
+    const wallDist = this.halfWidth + 8.5;
+    const wallHeight = 10.0;
+    const pillarHeight = 14.5;
 
-    const railMat = new THREE.MeshStandardMaterial({
-      color: 0xd63031,
-      roughness: 0.45,
-      metalness: 0.35,
+    const glassWallMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.2,
+      roughness: 0.1,
+      metalness: 0.25,
+      side: THREE.DoubleSide,
+      depthWrite: false,
     });
-    const steelMat = new THREE.MeshStandardMaterial({
-      color: 0xdcdde1,
-      roughness: 0.4,
+    const pillarMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.45,
       metalness: 0.6,
     });
+    const capMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 });
 
-    for (const spec of wallSpecs) {
-      const body = this.physics.world.createRigidBody(
-        RAPIER.RigidBodyDesc.fixed().setTranslation(spec.x, wallHeight * 0.5 - 0.1, spec.z)
-      );
-      const col = this.physics.world.createCollider(
-        RAPIER.ColliderDesc.cuboid(spec.hx, wallHeight * 0.5, spec.hz)
-          .setRestitution(0.65)
-          .setFriction(0.05),
-        body
-      );
-      this.bodies.push(body);
-      this.colliders.push(col);
+    // Creator poster material (createrBanner.jpeg)
+    const posterTex = new THREE.TextureLoader().load(
+      `${import.meta.env.BASE_URL}images/createrBanner.jpeg`,
+      (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+      }
+    );
+    const posterMat = new THREE.MeshStandardMaterial({
+      map: posterTex,
+      roughness: 0.5,
+      emissive: new THREE.Color(0x222222),
+      emissiveMap: posterTex,
+      side: THREE.DoubleSide,
+    });
 
-      // Visual guardrail beam
-      const lowerBeam = new THREE.Mesh(
-        new THREE.BoxGeometry(spec.hx * 2, 0.9, spec.hz * 2),
-        railMat
-      );
-      lowerBeam.position.set(spec.x, 0.45, spec.z);
-      lowerBeam.castShadow = true;
-      lowerBeam.receiveShadow = true;
-      this.group.add(lowerBeam);
+    const pillarGeo = new THREE.BoxGeometry(1.1, pillarHeight, 1.1);
+    const capGeo = new THREE.BoxGeometry(1.35, 0.6, 1.35);
+    const posterGeo = new THREE.PlaneGeometry(9.5, 5.2);
 
-      const upperBeam = new THREE.Mesh(
-        new THREE.BoxGeometry(spec.hx * 2, 0.45, spec.hz * 2),
-        steelMat
-      );
-      upperBeam.position.set(spec.x, 1.25, spec.z);
-      upperBeam.castShadow = true;
-      this.group.add(upperBeam);
+    // Build inner & outer transparent walls + physics colliders + tall pillars + posters
+    const step = 3;
+    for (let i = 0; i < n; i += step) {
+      const p1 = this.centerline[i];
+      const p2 = this.centerline[(i + step) % n];
+
+      for (const side of [-1, 1] as const) {
+        const rx1 = -p1.tz;
+        const rz1 = p1.tx;
+        const rx2 = -p2.tz;
+        const rz2 = p2.tx;
+
+        const x1 = p1.x + rx1 * wallDist * side;
+        const z1 = p1.z + rz1 * wallDist * side;
+        const x2 = p2.x + rx2 * wallDist * side;
+        const z2 = p2.z + rz2 * wallDist * side;
+
+        const mx = (x1 + x2) * 0.5;
+        const mz = (z1 + z2) * 0.5;
+        const segLen = Math.hypot(x2 - x1, z2 - z1) + 0.6;
+        const yaw = Math.atan2(x2 - x1, z2 - z1);
+
+        // Physics wall collider
+        const wallBody = this.physics.world.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed()
+            .setTranslation(mx, wallHeight * 0.5 - 0.5, mz)
+            .setRotation({ x: 0, y: Math.sin(yaw * 0.5), z: 0, w: Math.cos(yaw * 0.5) })
+        );
+        const wallCol = this.physics.world.createCollider(
+          RAPIER.ColliderDesc.cuboid(0.45, wallHeight * 0.5, segLen * 0.5)
+            .setRestitution(0.65)
+            .setFriction(0.05),
+          wallBody
+        );
+        this.bodies.push(wallBody);
+        this.colliders.push(wallCol);
+
+        // Mostly transparent glass barrier wall
+        const wallMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(segLen, wallHeight),
+          glassWallMat
+        );
+        wallMesh.position.set(mx, wallHeight * 0.5, mz);
+        wallMesh.rotation.y = yaw + Math.PI * 0.5;
+        this.group.add(wallMesh);
+
+        // Low red/white safety rail at base
+        const baseRail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, segLen), railMat);
+        baseRail.position.set(mx, 0.45, mz);
+        baseRail.rotation.y = yaw;
+        this.group.add(baseRail);
+
+        // Very high pillars every 2 steps (6 centerline samples)
+        if ((i / step) % 2 === 0) {
+          const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+          pillar.position.set(x1, pillarHeight * 0.5 - 0.8, z1);
+          pillar.castShadow = true;
+          this.group.add(pillar);
+
+          const cap = new THREE.Mesh(capGeo, capMat);
+          cap.position.set(x1, pillarHeight - 0.6, z1);
+          this.group.add(cap);
+        }
+
+        // Creator poster mounted on outer wall every 12 samples
+        if (side === 1 && i % 12 === 0) {
+          const poster = new THREE.Mesh(posterGeo, posterMat);
+          poster.position.set(mx - rx1 * 0.55, 4.6, mz - rz1 * 0.55);
+          poster.rotation.y = yaw + Math.PI * 0.5;
+          this.group.add(poster);
+        }
+      }
+
+      // Trackside scenery every few segments so the circuit feels alive
+      if (i % 18 === 6) {
+        this.addGrandstand(p1, wallDist + 4.5);
+      }
+      if (i % 9 === 3) {
+        this.addGrassTree(p1, this.halfWidth + 5.2, i % 2 === 0 ? 1 : -1);
+      }
+      if (i > 0 && i % 30 === 0) {
+        this.addOverheadGantry(p1);
+      }
     }
+  }
+
+  private addGrandstand(pt: { x: number; z: number; tx: number; tz: number }, dist: number): void {
+    const rx = -pt.tz;
+    const rz = pt.tx;
+    const yaw = Math.atan2(pt.tx, pt.tz);
+    const stand = new THREE.Group();
+    const tierMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4 });
+    for (let t = 0; t < 3; t++) {
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2 + t * 1.1, 14), tierMat);
+      tier.position.set(t * 2.2, (1.2 + t * 1.1) * 0.5, 0);
+      stand.add(tier);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.35, 14.8), roofMat);
+    roof.position.set(2.2, 6.2, 0);
+    stand.add(roof);
+    stand.position.set(pt.x + rx * dist, 0, pt.z + rz * dist);
+    stand.rotation.y = yaw;
+    this.group.add(stand);
+  }
+
+  private addGrassTree(pt: { x: number; z: number; tx: number; tz: number }, dist: number, side: 1 | -1): void {
+    const rx = -pt.tz;
+    const rz = pt.tx;
+    const tree = new THREE.Group();
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.4, 2.2, 6),
+      new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 })
+    );
+    trunk.position.y = 1.1;
+    const crown = new THREE.Mesh(
+      new THREE.ConeGeometry(1.7, 3.6, 6),
+      new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85, flatShading: true })
+    );
+    crown.position.y = 3.6;
+    tree.add(trunk, crown);
+    tree.position.set(pt.x + rx * dist * side, 0, pt.z + rz * dist * side);
+    this.group.add(tree);
+  }
+
+  private addOverheadGantry(pt: { x: number; z: number; tx: number; tz: number }): void {
+    const yaw = Math.atan2(pt.tx, pt.tz);
+    const gantry = new THREE.Group();
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 });
+    const neonMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const span = this.halfWidth * 2 + 2;
+    const postGeo = new THREE.BoxGeometry(0.7, 8.5, 0.7);
+    const leftPost = new THREE.Mesh(postGeo, postMat);
+    leftPost.position.set(-span * 0.5, 4.25, 0);
+    const rightPost = new THREE.Mesh(postGeo, postMat);
+    rightPost.position.set(span * 0.5, 4.25, 0);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 1.4, 1.1, 0.9), postMat);
+    beam.position.set(0, 8.2, 0);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(span * 0.85, 0.35, 1.0), neonMat);
+    strip.position.set(0, 8.2, 0);
+    gantry.add(leftPost, rightPost, beam, strip);
+    gantry.position.set(pt.x, 0, pt.z);
+    gantry.rotation.y = yaw;
+    this.group.add(gantry);
   }
 
   private buildAsphaltAndCurbs(): void {
@@ -561,6 +743,21 @@ export class RaceCourse {
     return this.waypoints;
   }
 
+  private getNearestSampleIndex(x: number, z: number): number {
+    let bestIdx = 0;
+    let bestD2 = Infinity;
+    for (let i = 0; i < this.centerline.length; i++) {
+      const dx = x - this.centerline[i].x;
+      const dz = z - this.centerline[i].z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
   updateLapProgress(actorId: string, x: number, z: number): LapProgressResult {
     let state = this.actorProgress.get(actorId);
     if (!state) {
@@ -572,10 +769,12 @@ export class RaceCourse {
       return { lap: TOTAL_LAPS, finished: true, progress: TOTAL_LAPS };
     }
 
-    const targetCp = this.checkpoints[state.nextCheckpoint];
-    const distToNext = Math.hypot(x - targetCp.x, z - targetCp.z);
+    const n = this.centerline.length;
+    const nearestIdx = this.getNearestSampleIndex(x, z);
+    const sector = Math.floor((nearestIdx / n) * NUM_CHECKPOINTS) % NUM_CHECKPOINTS;
 
-    if (distToNext <= CHECKPOINT_RADIUS) {
+    // Advance sequential checkpoint when racer enters the target sector (cannot miss even on grass)
+    if (sector === state.nextCheckpoint) {
       if (state.nextCheckpoint === 0) {
         if (state.lap >= TOTAL_LAPS) {
           state.finished = true;
@@ -588,14 +787,13 @@ export class RaceCourse {
       }
     }
 
-    const prevIdx = (state.nextCheckpoint - 1 + NUM_CHECKPOINTS) % NUM_CHECKPOINTS;
-    const prevCp = this.checkpoints[prevIdx];
-    const nextCp = this.checkpoints[state.nextCheckpoint];
-    const segLen = Math.hypot(nextCp.x - prevCp.x, nextCp.z - prevCp.z) || 1;
-    const curDist = Math.hypot(x - nextCp.x, z - nextCp.z);
-    const subSector = Math.max(0, Math.min(0.99, 1 - curDist / segLen));
-    const completedSectors = state.nextCheckpoint === 0 ? NUM_CHECKPOINTS - 1 : state.nextCheckpoint - 1;
-    const lapFraction = (completedSectors + subSector) / NUM_CHECKPOINTS;
+    // Smooth track fraction [0, 1) that handles start/finish wrap-around cleanly
+    let lapFraction = nearestIdx / n;
+    if (state.nextCheckpoint === 1 && lapFraction > 0.85) {
+      lapFraction = 0;
+    } else if (state.nextCheckpoint === 0 && lapFraction < 0.15) {
+      lapFraction = 0.99;
+    }
 
     return {
       lap: state.lap,

@@ -109,8 +109,70 @@ export class VehicleVisual {
     this.modelSlot.clear();
     this.wheels.length = 0;
     this.frontSteerPivots.length = 0;
+    this.applyClassCustomization(gltfGroup);
     this.modelSlot.add(gltfGroup);
     this.isGlbLoaded = true;
+  }
+
+  private applyClassCustomization(gltfGroup: THREE.Group): void {
+    const id = this.config.id;
+    const isCustomRace = id === 'hyper_gt' || id === 'drift_coupe' || id === 'rally_turbo';
+    if (!isCustomRace) return;
+
+    const tintColor = new THREE.Color(this.config.primaryColor);
+    gltfGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const name = obj.name.toLowerCase();
+      if (name.includes('wheel') || name.includes('tire') || name.includes('glass') || name.includes('window')) {
+        return;
+      }
+      const orig = obj.material;
+      if (orig instanceof THREE.MeshStandardMaterial) {
+        const mat = orig.clone();
+        mat.color.lerp(tintColor, 0.72);
+        mat.metalness = Math.max(mat.metalness, id === 'hyper_gt' ? 0.55 : 0.35);
+        mat.roughness = Math.min(mat.roughness, 0.35);
+        obj.material = mat;
+      }
+    });
+
+    const accentMat = new THREE.MeshStandardMaterial({
+      color: this.config.accentColor,
+      roughness: 0.3,
+      metalness: 0.4,
+      emissive: new THREE.Color(this.config.accentColor),
+      emissiveIntensity: 0.25,
+    });
+    const { width, height, length } = this.config.dimensions;
+
+    if (id === 'hyper_gt') {
+      // Wide GT rear wing + side skirts
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(width * 1.08, 0.1, 0.48), accentMat);
+      wing.position.set(0, height * 0.56, -length * 0.45);
+      const strutL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.36, 0.22), accentMat);
+      strutL.position.set(-width * 0.28, height * 0.38, -length * 0.45);
+      const strutR = strutL.clone();
+      strutR.position.x = width * 0.28;
+      this.modelSlot.add(wing, strutL, strutR);
+    } else if (id === 'drift_coupe') {
+      // High-angle drift wing + neon underglow bar
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(width * 0.96, 0.08, 0.38), accentMat);
+      wing.position.set(0, height * 0.62, -length * 0.44);
+      wing.rotation.x = 0.22;
+      const glow = new THREE.Mesh(
+        new THREE.BoxGeometry(width * 0.85, 0.06, length * 0.75),
+        new THREE.MeshBasicMaterial({ color: this.config.accentColor, transparent: true, opacity: 0.7 })
+      );
+      glow.position.set(0, -height * 0.45, 0);
+      this.modelSlot.add(wing, glow);
+    } else if (id === 'rally_turbo') {
+      // Roof air scoop + rally spotlight pod
+      const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.65), accentMat);
+      scoop.position.set(0, height * 0.54, 0.1);
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(width * 0.55, 0.16, 0.22), accentMat);
+      pod.position.set(0, height * 0.12, length * 0.46);
+      this.modelSlot.add(scoop, pod);
+    }
   }
 
   private createNameplate(label: string, isPlayer: boolean): THREE.Sprite {

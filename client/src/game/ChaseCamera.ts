@@ -37,11 +37,11 @@ export class ChaseCamera {
     this.forward.y = 0;
     if (this.forward.lengthSq() > 0.0001) this.forward.normalize();
 
-    this.currentPos.copy(targetPos).addScaledVector(this.forward, -10.5);
-    this.currentPos.y += 5.2;
+    this.currentPos.copy(targetPos).addScaledVector(this.forward, -7.2);
+    this.currentPos.y += 3.5;
 
-    this.currentLookAt.copy(targetPos).addScaledVector(this.forward, 4.0);
-    this.currentLookAt.y += 1.0;
+    this.currentLookAt.copy(targetPos).addScaledVector(this.forward, 4.2);
+    this.currentLookAt.y += 0.9;
 
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLookAt);
@@ -59,14 +59,14 @@ export class ChaseCamera {
     if (this.forward.lengthSq() > 0.0001) this.forward.normalize();
 
     const speedRatio = THREE.MathUtils.clamp(speed / 30, 0, 1.2);
-    const backDist = 10.0 + speedRatio * 3.4;
-    const heightOffset = isFalling ? 7.5 : 4.8 + speedRatio * 1.1;
+    const backDist = 6.8 + speedRatio * 2.2;
+    const heightOffset = isFalling ? 6.5 : 3.2 + speedRatio * 0.7;
 
     this.desiredPos.copy(targetPos).addScaledVector(this.forward, -backDist);
     this.desiredPos.y = Math.max(targetPos.y + heightOffset, -14);
 
-    this.desiredLookAt.copy(targetPos).addScaledVector(this.forward, isFalling ? 0.5 : 4.2);
-    this.desiredLookAt.y = targetPos.y + 0.9;
+    this.desiredLookAt.copy(targetPos).addScaledVector(this.forward, isFalling ? 0.5 : 4.5);
+    this.desiredLookAt.y = targetPos.y + 0.85;
 
     const posAlpha = 1 - Math.exp(-7.5 * this.sensitivity * dt);
     const lookAlpha = 1 - Math.exp(-10.5 * this.sensitivity * dt);

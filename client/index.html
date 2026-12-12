@@ -56,6 +56,7 @@
             <div class="timer-pill" id="match-timer">02:00</div>
           </div>
           <div class="phase-pill" id="phase-status">WARM-UP — DRIVE &amp; BUMP!</div>
+          <div class="race-standings-pill hidden" id="race-standings-pill">1. --  2. --  3. --</div>
           <div id="event-banner" class="event-banner hidden"></div>
           <div class="action-row" id="warmup-actions">
             <button id="ready-btn" class="ready-btn" type="button">READY TO BATTLE!</button>
@@ -78,6 +79,8 @@
         </div>
 
         <div id="powerup-toast" class="powerup-toast hidden"></div>
+
+        <canvas id="race-minimap" class="race-minimap hidden" width="132" height="132"></canvas>
 
         <!-- Mobile Touch Controls (Two-Thumb Layout) -->
         <div id="mobile-controls" class="mobile-controls hidden">

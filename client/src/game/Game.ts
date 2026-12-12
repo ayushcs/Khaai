@@ -101,6 +101,8 @@ export class Game {
   private readonly fallBanner = document.getElementById('fall-banner')!;
   private readonly fallBannerActions = document.getElementById('fall-banner-actions')!;
   private readonly spectateActionsEl = document.getElementById('spectate-actions')!;
+  private readonly raceStandingsPill = document.getElementById('race-standings-pill')!;
+  private readonly raceMinimapCanvas = document.getElementById('race-minimap') as HTMLCanvasElement;
   private readonly garageOverlay = document.getElementById('garage-overlay')!;
   private readonly garageGrid = document.getElementById('garage-grid')!;
   private readonly garageCloseBtn = document.getElementById('garage-close-btn')!;
@@ -126,6 +128,7 @@ export class Game {
   private raceBotWaypoints: Array<{ x: number; z: number }> = [];
   private raceBotWpIndex = new Map<string, number>();
   private raceActorProgress = new Map<string, { lap: number; progress: number; finished: boolean }>();
+  private raceFinishOrder: string[] = [];
   private racePlayerLastLap = 1;
   private stuntLevel = 1;
   private stuntElapsed = 0;
@@ -618,6 +621,7 @@ export class Game {
       this.racePlayerLastLap = 1;
       this.raceActorProgress.clear();
       this.raceBotWpIndex.clear();
+      this.raceFinishOrder = [];
       this.matchTimerEl.textContent = '00:00';
       this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
     } else {
@@ -654,6 +658,7 @@ export class Game {
       this.racePlayerLastLap = 1;
       this.raceActorProgress.clear();
       this.raceBotWpIndex.clear();
+      this.raceFinishOrder = [];
       this.matchTimerEl.textContent = '00:00';
       this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
       this.phaseStatusEl.textContent = 'PICK A RACE CAR & HIT READY!';
@@ -1321,6 +1326,7 @@ export class Game {
     this.racePlayerLastLap = 1;
     this.raceActorProgress.clear();
     this.raceBotWpIndex.clear();
+    this.raceFinishOrder = [];
 
     this.menuOverlay.classList.add('hidden');
     this.stuntClearOverlay.classList.add('hidden');
@@ -1366,6 +1372,8 @@ export class Game {
     this.aliveCountEl.textContent = `LAP 1 / ${RaceCourse.TOTAL_LAPS}  |  POS: 1 / 6`;
     this.phaseStatusEl.textContent = 'PICK A RACE CAR & HIT READY!';
     this.matchTimerEl.textContent = '00:00';
+    this.raceStandingsPill.classList.remove('hidden');
+    this.raceMinimapCanvas.classList.remove('hidden');
     this.renderGarageCards();
     this.openGarage();
   }
@@ -1404,6 +1412,72 @@ export class Game {
     };
   }
 
+  private drawRaceMinimap(racers: VehicleActor[]): void {
+    const canvas = this.raceMinimapCanvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const scale = 0.54;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Clip to circle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, w * 0.48, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Draw closed track loop
+    const pts = this.raceBotWaypoints;
+    if (pts.length > 2) {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const px = cx + pts[i].x * scale;
+        const py = cy + pts[i].z * scale;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    // Draw opponent dots first, then player dot on top
+    for (const r of racers) {
+      if (r.isPlayer) continue;
+      const p = r.controller.body.translation();
+      ctx.beginPath();
+      ctx.arc(cx + p.x * scale, cy + p.z * scale, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff6b81';
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    const player = racers.find((r) => r.isPlayer);
+    if (player) {
+      const p = player.controller.body.translation();
+      ctx.beginPath();
+      ctx.arc(cx + p.x * scale, cy + p.z * scale, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd32a';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
   private exitSoloToMenu(): void {
     this.inMenu = true;
     this.audio.stopVehicleLoops();
@@ -1418,6 +1492,8 @@ export class Game {
     if (this.isRaceMode) {
       this.isRaceMode = false;
       this.raceCourse.setVisible(false);
+      this.raceStandingsPill.classList.add('hidden');
+      this.raceMinimapCanvas.classList.add('hidden');
       this.arenaScene.setPlatformVisible(true);
       this.physics.setArenaEnabled(true);
     }
@@ -1894,20 +1970,26 @@ export class Game {
 
             const lapRes = this.raceCourse.updateLapProgress(actor.id, pos.x, pos.z);
             this.raceActorProgress.set(actor.id, lapRes);
-            if (actor.isPlayer) {
-              if (lapRes.lap > this.racePlayerLastLap && !lapRes.finished) {
-                this.racePlayerLastLap = lapRes.lap;
-                this.showToast(
-                  lapRes.lap === RaceCourse.TOTAL_LAPS
-                    ? '🔥 FINAL LAP!'
-                    : `🏁 LAP ${lapRes.lap} / ${RaceCourse.TOTAL_LAPS}!`
-                );
+            if (lapRes.finished && !this.raceFinishOrder.includes(actor.id)) {
+              this.raceFinishOrder.push(actor.id);
+              const place = this.raceFinishOrder.length;
+              if (place <= 3) {
+                const medal = ['🥇', '🥈', '🥉'][place - 1];
+                this.showToast(`${medal} ${actor.isPlayer ? 'YOU' : actor.name} finished #${place}!`);
               }
-              if (lapRes.finished && !this.raceFinished) {
+              if ((actor.isPlayer || this.raceFinishOrder.length >= 3) && !this.raceFinished) {
                 this.raceFinished = true;
                 this.matchPhase = 'ended';
                 this.audio.stopVehicleLoops();
               }
+            }
+            if (actor.isPlayer && !lapRes.finished && lapRes.lap > this.racePlayerLastLap) {
+              this.racePlayerLastLap = lapRes.lap;
+              this.showToast(
+                lapRes.lap === RaceCourse.TOTAL_LAPS
+                  ? '🔥 FINAL LAP!'
+                  : `🏁 LAP ${lapRes.lap} / ${RaceCourse.TOTAL_LAPS}!`
+              );
             }
           }
         }
@@ -1915,24 +1997,38 @@ export class Game {
         this.accumulator -= fixedDt;
       }
 
-      // Update race standings HUD
+      // Update race standings HUD (finished racers lock in finishOrder, others sort by progress)
       const racers = this.actors.filter((a) => a.alive);
       racers.sort((a, b) => {
-        const pa = this.raceActorProgress.get(a.id);
-        const pb = this.raceActorProgress.get(b.id);
-        const sa = (pa?.finished ? 1000 : 0) + (pa?.lap ?? 1) * 10 + (pa?.progress ?? 0);
-        const sb = (pb?.finished ? 1000 : 0) + (pb?.lap ?? 1) * 10 + (pb?.progress ?? 0);
-        return sb - sa;
+        const fa = this.raceFinishOrder.indexOf(a.id);
+        const fb = this.raceFinishOrder.indexOf(b.id);
+        if (fa !== -1 && fb !== -1) return fa - fb;
+        if (fa !== -1) return -1;
+        if (fb !== -1) return 1;
+        const pa = this.raceActorProgress.get(a.id)?.progress ?? 0;
+        const pb = this.raceActorProgress.get(b.id)?.progress ?? 0;
+        return pb - pa;
       });
       const player = this.actors[0];
       const playerPosIdx = Math.max(1, racers.indexOf(player) + 1);
       const playerLap = Math.min(RaceCourse.TOTAL_LAPS, this.raceActorProgress.get(player?.id ?? '')?.lap ?? 1);
       this.aliveCountEl.textContent = `LAP ${playerLap} / ${RaceCourse.TOTAL_LAPS}  |  POS: ${playerPosIdx} / ${racers.length}`;
 
+      const top3 = racers
+        .slice(0, 3)
+        .map((r, idx) => `${['🥇', '🥈', '🥉'][idx]} ${r.isPlayer ? 'YOU' : r.name}`)
+        .join('   ');
+      this.raceStandingsPill.textContent = `${top3}   |   YOU: #${playerPosIdx}`;
+      this.drawRaceMinimap(racers);
+
       if (this.raceFinished && this.winnerOverlay.classList.contains('hidden')) {
         const ordinal = ['1st', '2nd', '3rd', '4th', '5th', '6th'][playerPosIdx - 1] ?? `#${playerPosIdx}`;
-        this.winnerNameEl.textContent = playerPosIdx === 1 ? '🏆 YOU WIN THE RACE!' : `FINISHED ${ordinal}!`;
-        this.winnerStatsEl.textContent = `Position: ${ordinal} / ${racers.length}   |   Time: ${this.matchTimerEl.textContent}`;
+        const podiumText = racers
+          .slice(0, 3)
+          .map((r, idx) => `${['🥇', '🥈', '🥉'][idx]} ${r.isPlayer ? 'YOU' : r.name}`)
+          .join('  •  ');
+        this.winnerNameEl.textContent = playerPosIdx === 1 ? '🏆 YOU WIN THE RACE!' : `RACE FINISHED! (YOU: ${ordinal})`;
+        this.winnerStatsEl.textContent = `${podiumText}   |   Time: ${this.matchTimerEl.textContent}`;
         this.winnerOverlay.classList.remove('hidden');
       }
 
