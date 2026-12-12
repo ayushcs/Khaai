@@ -85,8 +85,10 @@ export class Game {
   private readonly eventBannerEl = document.getElementById('event-banner')!;
   private readonly powerupToastEl = document.getElementById('powerup-toast')!;
   private readonly warmupActionsEl = document.getElementById('warmup-actions')!;
-  private readonly garageBtn = document.getElementById('garage-btn')!;
   private readonly readyBtn = document.getElementById('ready-btn')!;
+  private readonly hudInfoBtn = document.getElementById('hud-info-btn')!;
+  private readonly infoOverlay = document.getElementById('info-overlay')!;
+  private readonly fullscreenBtn = document.getElementById('fullscreen-btn')!;
   private readonly killFeedEl = document.getElementById('kill-feed')!;
   private readonly countdownEl = document.getElementById('countdown-overlay')!;
   private readonly fallBanner = document.getElementById('fall-banner')!;
@@ -189,7 +191,7 @@ export class Game {
     this.roomCodePill.addEventListener('click', () => {
       const code = this.mp.room?.state?.roomCode;
       if (code && navigator.clipboard) {
-        const inviteUrl = `${window.location.origin}/?room=${code}`;
+        const inviteUrl = `${window.location.origin}${import.meta.env.BASE_URL}?room=${code}`;
         void navigator.clipboard.writeText(inviteUrl);
         this.roomCodePill.textContent = `✅ INVITE COPIED! (${code})`;
         setTimeout(() => {
@@ -230,11 +232,8 @@ export class Game {
     document.getElementById('menu-play-btn')!.addEventListener('click', () => {
       this.isMultiplayer = false;
       this.inMenu = false;
-      this.roomCodePill.classList.add('hidden');
-      this.lockRoomBtn.classList.add('hidden');
-      this.fillBotsBtn.classList.add('hidden');
+      this.hudInfoBtn.classList.add('hidden');
       this.exitRoomBtn.classList.remove('hidden');
-      this.lobbyPlayersListEl.classList.add('hidden');
       this.menuOverlay.classList.add('hidden');
       this.hudOverlay.classList.remove('hidden');
       const orientation = screen.orientation as ScreenOrientation & {
@@ -266,6 +265,18 @@ export class Game {
       this.renderGarageCards();
       this.garageOverlay.classList.remove('hidden');
     });
+    document.getElementById('settings-fullscreen-btn')!.addEventListener('click', () => {
+      this.toggleFullscreen();
+    });
+    this.fullscreenBtn.addEventListener('click', () => {
+      this.toggleFullscreen();
+    });
+    this.hudInfoBtn.addEventListener('click', () => {
+      this.infoOverlay.classList.remove('hidden');
+    });
+    document.getElementById('info-close-btn')!.addEventListener('click', () => {
+      this.infoOverlay.classList.add('hidden');
+    });
 
     const sensInput = document.getElementById('setting-sens') as HTMLInputElement;
     sensInput.addEventListener('input', () => {
@@ -291,7 +302,6 @@ export class Game {
 
     this.input.onToggleMute = () => this.handleToggleMute();
     this.muteBtn.addEventListener('click', () => this.handleToggleMute());
-    this.garageBtn.addEventListener('click', () => this.openGarage());
     this.garageCloseBtn.addEventListener('click', () => this.closeGarage());
     this.readyBtn.addEventListener('click', () => this.startCountdown());
     this.rematchBtn.addEventListener('click', () => this.resetMatch());
@@ -354,6 +364,14 @@ export class Game {
     const player = this.actors[0];
     this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
     this.updateAliveHud();
+  }
+
+  private toggleFullscreen(): void {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
   }
 
   private openGarage(): void {
@@ -930,9 +948,8 @@ export class Game {
     this.powerUps.reset();
     this.killFeedEl.innerHTML = '';
 
-    this.roomCodePill.classList.remove('hidden');
+    this.hudInfoBtn.classList.remove('hidden');
     this.exitRoomBtn.classList.remove('hidden');
-    this.lobbyPlayersListEl.classList.remove('hidden');
 
     room.onMessage('kicked', () => {
       void this.leaveMultiplayerToMenu('You were kicked by the host.');
@@ -1018,11 +1035,11 @@ export class Game {
       this.spawnAllActors();
     }
 
-    this.roomCodePill.classList.add('hidden');
+    this.hudInfoBtn.classList.add('hidden');
+    this.infoOverlay.classList.add('hidden');
     this.lockRoomBtn.classList.add('hidden');
     this.fillBotsBtn.classList.add('hidden');
     this.exitRoomBtn.classList.add('hidden');
-    this.lobbyPlayersListEl.classList.add('hidden');
     this.hudOverlay.classList.add('hidden');
     this.winnerOverlay.classList.add('hidden');
     this.fallBanner.classList.add('hidden');
@@ -1208,38 +1225,33 @@ export class Game {
     this.aliveCountEl.textContent = `ALIVE: ${aliveCount} / ${totalCount}`;
 
     let lobbyKey = `${state.phase}|${state.hostId}|`;
-    if (state.phase === 'warmup') {
-      state.players.forEach((p, id) => {
-        lobbyKey += `${id}:${p.name}:${p.ready}:${p.isSpectator};`;
-      });
-    }
+    state.players.forEach((p, id) => {
+      lobbyKey += `${id}:${p.name}:${p.ready}:${p.isSpectator};`;
+    });
     if (lobbyKey !== this.lastLobbyRenderKey) {
       this.lastLobbyRenderKey = lobbyKey;
       this.lobbyPlayersListEl.innerHTML = '';
-      if (state.phase === 'warmup') {
-        state.players.forEach((p, id) => {
-          const chip = document.createElement('span');
-          chip.className = `lobby-player-chip${p.ready ? ' ready' : ''}`;
-          const hostTag = id === state.hostId ? '👑 HOST · ' : '';
-          const specTag = p.isSpectator ? ' (SPECTATOR)' : '';
-          chip.textContent = `${hostTag}${p.name}${specTag}${!p.isSpectator && p.ready ? ' ✅' : ''}`;
-          if (isHost && id !== room.sessionId) {
-            const kickBtn = document.createElement('button');
-            kickBtn.className = 'kick-chip-btn';
-            kickBtn.type = 'button';
-            kickBtn.title = `Kick ${p.name}`;
-            kickBtn.textContent = '✕';
-            kickBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              this.mp.sendKick(id);
-            });
-            chip.appendChild(kickBtn);
-          }
-          this.lobbyPlayersListEl.appendChild(chip);
-        });
-      }
+      state.players.forEach((p, id) => {
+        const chip = document.createElement('span');
+        chip.className = `lobby-player-chip${p.ready ? ' ready' : ''}`;
+        const hostTag = id === state.hostId ? '👑 HOST · ' : '';
+        const specTag = p.isSpectator ? ' (SPECTATOR)' : '';
+        chip.textContent = `${hostTag}${p.name}${specTag}${!p.isSpectator && p.ready ? ' ✅' : ''}`;
+        if (isHost && id !== room.sessionId) {
+          const kickBtn = document.createElement('button');
+          kickBtn.className = 'kick-chip-btn';
+          kickBtn.type = 'button';
+          kickBtn.title = `Kick ${p.name}`;
+          kickBtn.textContent = '✕';
+          kickBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            this.mp.sendKick(id);
+          });
+          chip.appendChild(kickBtn);
+        }
+        this.lobbyPlayersListEl.appendChild(chip);
+      });
     }
-    this.lobbyPlayersListEl.classList.toggle('hidden', state.phase !== 'warmup');
     this.warmupActionsEl.classList.toggle(
       'hidden',
       state.phase !== 'warmup' || Boolean(localPlayerState?.isSpectator)
@@ -1360,7 +1372,11 @@ export class Game {
         const opponents = this.actors
           .filter((o) => o !== actor && o.alive)
           .map((o) => o.controller);
-        actorInputs.set(actor, actor.ai.computeInput(actor.controller, opponents, frameDt));
+        const humanPlayer = this.actors[0]?.alive ? this.actors[0].controller : null;
+        actorInputs.set(
+          actor,
+          actor.ai.computeInput(actor.controller, opponents, frameDt, this.arenaScale, humanPlayer)
+        );
       }
     }
 

@@ -33,6 +33,9 @@
             <div class="brand-badge">KHAAI!</div>
             <button id="mute-btn" class="mute-btn" type="button" title="Toggle Audio (M)">🔊</button>
             <button id="hud-settings-btn" class="mute-btn" type="button" title="Settings">⚙️</button>
+            <button id="fullscreen-btn" class="mute-btn" type="button" title="Toggle Fullscreen">⛶</button>
+            <button id="hud-info-btn" class="mute-btn hidden" type="button" title="Room & Players">👥</button>
+            <button id="exit-room-btn" class="exit-room-btn hidden" type="button" title="Exit to Main Menu">🚪</button>
           </div>
           <div class="controls-hint">
             <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows: Drive &amp; Brake/Rev</span>
@@ -43,29 +46,17 @@
 
         <div class="hud-top-center">
           <div class="top-stats-row">
-            <button class="room-pill hidden" id="room-code-pill" type="button" title="Click to copy invite link">📋 INVITE: ------</button>
-            <button class="room-lock-btn hidden" id="lock-room-btn" type="button" title="Lock/Unlock Room (Host only)">🔓 OPEN</button>
-            <button class="room-lock-btn hidden" id="fill-bots-btn" type="button" title="Fill remaining slots with bots when match starts (Host only)">🤖 BOTS: OFF</button>
-            <button class="exit-room-btn hidden" id="exit-room-btn" type="button" title="Exit to Main Menu">🚪 EXIT</button>
             <div class="alive-pill" id="alive-count">ALIVE: 8 / 8</div>
             <div class="timer-pill" id="match-timer">02:00</div>
           </div>
           <div class="phase-pill" id="phase-status">WARM-UP — DRIVE &amp; BUMP!</div>
-          <div id="lobby-players-list" class="lobby-players-list hidden"></div>
           <div id="event-banner" class="event-banner hidden"></div>
           <div class="action-row" id="warmup-actions">
-            <button id="garage-btn" class="garage-btn" type="button">🚗 SELECT CAR</button>
             <button id="ready-btn" class="ready-btn" type="button">READY TO BATTLE!</button>
           </div>
         </div>
 
         <div class="hud-top-right">
-          <div id="kill-feed" class="kill-feed"></div>
-        </div>
-
-        <div id="powerup-toast" class="powerup-toast hidden"></div>
-
-        <div class="hud-bottom-right">
           <div class="speedo-card">
             <div class="speedo-value" id="hud-speed">0</div>
             <div class="speedo-unit">KM/H</div>
@@ -74,7 +65,10 @@
             </div>
             <div class="nitro-label">NITRO</div>
           </div>
+          <div id="kill-feed" class="kill-feed"></div>
         </div>
+
+        <div id="powerup-toast" class="powerup-toast hidden"></div>
 
         <!-- Mobile Touch Controls (Two-Thumb Layout) -->
         <div id="mobile-controls" class="mobile-controls hidden">
@@ -172,6 +166,22 @@
         </div>
       </div>
 
+      <!-- Room & Players Info Modal (Multiplayer) -->
+      <div id="info-overlay" class="garage-overlay hidden">
+        <div class="garage-modal small-modal">
+          <div class="garage-header">
+            <h2>ROOM &amp; PLAYERS</h2>
+            <button id="info-close-btn" class="garage-close-btn" type="button">✕</button>
+          </div>
+          <div class="info-room-bar">
+            <button class="room-pill" id="room-code-pill" type="button" title="Click to copy invite link">📋 INVITE: ------</button>
+            <button class="room-lock-btn hidden" id="lock-room-btn" type="button">🔓 OPEN</button>
+            <button class="room-lock-btn hidden" id="fill-bots-btn" type="button">🤖 BOTS: OFF</button>
+          </div>
+          <div id="lobby-players-list" class="lobby-players-list"></div>
+        </div>
+      </div>
+
       <!-- Settings Modal -->
       <div id="settings-overlay" class="garage-overlay hidden">
         <div class="garage-modal small-modal">
@@ -200,6 +210,10 @@
               <span>Mute Audio</span>
               <input id="setting-mute" type="checkbox" />
             </label>
+            <div class="setting-row">
+              <span>Fullscreen</span>
+              <button id="settings-fullscreen-btn" class="menu-btn compact-btn" type="button">⛶ TOGGLE FULLSCREEN</button>
+            </div>
             <div class="setting-row">
               <span>Vehicle</span>
               <button id="settings-change-car-btn" class="menu-btn compact-btn" type="button">🚗 CHANGE CAR</button>

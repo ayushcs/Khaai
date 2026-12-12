@@ -120,7 +120,7 @@ export class VehicleController {
       this.collider
     );
 
-    // Nitro fuel management
+    // Nitro fuel management: pressing Nitro alone also drives the car forward
     const wantsNitro = input.nitro && this.nitroFuel > 1 && input.throttle >= 0;
     this.isNitroActive = wantsNitro && this.isGrounded;
     if (this.isNitroActive) {
@@ -132,6 +132,7 @@ export class VehicleController {
       );
     }
 
+    const effectiveThrottle = this.isNitroActive ? Math.max(input.throttle, 1) : input.throttle;
     const vForward = this.vel.dot(this.forward);
     const vLateral = this.vel.dot(this.right);
     const speedAbs = Math.hypot(vForward, vLateral);
@@ -140,21 +141,21 @@ export class VehicleController {
       const topSpeed =
         this.config.maxSpeed + (this.isNitroActive ? this.config.nitroBonusSpeed : 0);
 
-      this.isBraking = input.throttle < -0.05 && vForward > 0.5;
+      this.isBraking = effectiveThrottle < -0.05 && vForward > 0.5;
       const isHandbrakeDrift = input.drift && speedAbs > 4.5;
 
       let nextForward = vForward;
-      if (input.throttle > 0.05) {
+      if (effectiveThrottle > 0.05) {
         const accel =
           this.config.acceleration + (this.isNitroActive ? this.config.nitroAcceleration : 0);
-        nextForward += input.throttle * accel * dt;
+        nextForward += effectiveThrottle * accel * dt;
         nextForward = Math.min(nextForward, topSpeed);
-      } else if (input.throttle < -0.05) {
+      } else if (effectiveThrottle < -0.05) {
         // Strong dedicated brake when moving forward; smooth reverse once slowed down
         const accel = this.isBraking
           ? this.config.acceleration * 2.2
           : this.config.reverseAcceleration;
-        nextForward += input.throttle * accel * dt;
+        nextForward += effectiveThrottle * accel * dt;
         nextForward = Math.max(nextForward, -this.config.maxReverseSpeed);
       } else {
         // Coasting drag

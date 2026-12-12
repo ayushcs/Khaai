@@ -261,7 +261,18 @@ body,
   position: fixed;
   top: 16px;
   right: 20px;
-  width: 260px;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.info-room-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 .kill-feed {
@@ -712,59 +723,61 @@ body,
 
 .touch-btn {
   pointer-events: auto;
-  border: 2px solid rgba(255, 255, 255, 0.45);
-  background: rgba(15, 18, 30, 0.65);
+  border: 2px solid rgba(255, 255, 255, 0.52);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.16);
   color: #fff;
   font-weight: 900;
-  border-radius: 16px;
+  border-radius: 999px;
   touch-action: none;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 .touch-btn.active {
-  transform: scale(0.94);
-  background: rgba(255, 211, 42, 0.55);
+  transform: scale(0.93);
+  background: rgba(255, 211, 42, 0.38);
+  border-color: #ffd32a;
 }
 
 .touch-btn.steer {
-  width: 78px;
-  height: 78px;
-  font-size: 28px;
+  width: 72px;
+  height: 72px;
+  font-size: 26px;
 }
 
 .touch-btn.gas {
-  width: 92px;
+  width: 78px;
   height: 78px;
-  background: rgba(46, 213, 115, 0.55);
-  font-size: 16px;
+  background: rgba(46, 213, 115, 0.24);
+  border-color: rgba(46, 213, 115, 0.75);
+  font-size: 18px;
 }
 
 .touch-btn.brake {
-  width: 86px;
-  height: 78px;
-  background: rgba(255, 71, 87, 0.55);
-  font-size: 12px;
-  line-height: 1.15;
+  width: 68px;
+  height: 68px;
+  background: rgba(255, 71, 87, 0.22);
+  border-color: rgba(255, 107, 129, 0.7);
+  font-size: 11px;
+  line-height: 1.1;
 }
 
-/* Keep speedometer clear of mobile touch buttons when mobile controls are active */
-body.mobile-controls-on .hud-bottom-right {
-  right: auto;
-  left: 50%;
-  bottom: 14px;
-  transform: translateX(-50%);
+.touch-btn.nitro {
+  width: 64px;
+  height: 64px;
+  background: rgba(0, 210, 211, 0.24);
+  border-color: rgba(0, 210, 211, 0.75);
+  font-size: 18px;
 }
 
-body.mobile-controls-on .speedo-card {
-  padding: 8px 14px;
-  min-width: 112px;
-}
-
-body.mobile-controls-on .speedo-value {
-  font-size: 28px;
+.touch-btn.small {
+  width: 56px;
+  height: 48px;
+  font-size: 11px;
 }
 
 body.mobile-controls-on .powerup-toast {
-  bottom: 126px;
+  bottom: 90px;
 }
 
 /* Portrait lock prompt on mobile/touch devices */
@@ -1065,6 +1078,37 @@ body.is-mobile-device #setting-touch-row {
   }
   .garage-header h2 {
     font-size: 20px;
+  }
+  .hud-top-left {
+    gap: 4px;
+  }
+  .brand-badge {
+    display: none;
+  }
+  .mute-btn,
+  .exit-room-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+    padding: 0;
+    border-radius: 9px;
+  }
+  .hud-top-right {
+    top: 8px;
+    right: 12px;
+    width: 170px;
+  }
+  .speedo-card {
+    padding: 6px 12px;
+    min-width: 96px;
+    border-radius: 10px;
+  }
+  .speedo-value {
+    font-size: 22px;
+  }
+  .speedo-unit {
+    font-size: 9px;
+    margin-bottom: 5px;
   }
   .hud-top-center {
     top: 8px;

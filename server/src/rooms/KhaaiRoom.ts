@@ -336,6 +336,7 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
 
   private computeBotInput(botId: string, v: ServerVehicleBody): InputState {
     const pos = v.body.translation();
+    const lv = v.body.linvel();
     const r = v.body.rotation();
     const fxRaw = 2 * (r.x * r.z + r.w * r.y);
     const fzRaw = 1 - 2 * (r.x * r.x + r.y * r.y);
@@ -343,28 +344,60 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
     const fx = fxRaw / fLen;
     const fz = fzRaw / fLen;
 
-    const safeLimit = (ARENA_CONFIG.size * this.state.arenaScale) * 0.5 - 7.5;
+    const halfSize = (ARENA_CONFIG.size * this.state.arenaScale) * 0.5;
+    const safeLimit = Math.max(6, halfSize - 7.5);
+    const dangerLimit = Math.max(4, halfSize - 4.5);
+    const nearEdge = Math.abs(pos.x) > safeLimit || Math.abs(pos.z) > safeLimit;
+    const inDanger = Math.abs(pos.x) > dangerLimit || Math.abs(pos.z) > dangerLimit;
+    const movingOutward = pos.x * lv.x + pos.z * lv.z > 15;
+
     let tx = 0;
     let tz = 0;
     let wantsNitro = false;
 
-    if (Math.abs(pos.x) > safeLimit || Math.abs(pos.z) > safeLimit) {
+    if (inDanger || (nearEdge && movingOutward)) {
       tx = 0;
       tz = 0;
+      wantsNitro = v.nitroFuel > 15;
     } else {
-      let bestDist = Infinity;
-      this.vehicles.forEach((other, otherId) => {
-        if (otherId === botId || !this.state.players.get(otherId)?.alive) return;
-        const op = other.body.translation();
-        if (op.y < -3) return;
-        const d = Math.hypot(op.x - pos.x, op.z - pos.z);
-        if (d < bestDist) {
-          bestDist = d;
-          tx = op.x;
-          tz = op.z;
-        }
-      });
-      wantsNitro = bestDist > 8 && bestDist < 24 && v.nitroFuel > 35;
+      // ~40% of bots target an alive human player if available
+      const botHash = botId.charCodeAt(botId.length - 1) % 10;
+      let targetV: ServerVehicleBody | null = null;
+      if (botHash < 4) {
+        let bestHumanDist = Infinity;
+        this.vehicles.forEach((other, otherId) => {
+          const p = this.state.players.get(otherId);
+          if (!p || p.isBot || !p.alive) return;
+          const d = Math.hypot(other.body.translation().x - pos.x, other.body.translation().z - pos.z);
+          if (d < bestHumanDist) {
+            bestHumanDist = d;
+            targetV = other;
+          }
+        });
+      }
+      if (!targetV) {
+        let bestDist = Infinity;
+        this.vehicles.forEach((other, otherId) => {
+          if (otherId === botId || !this.state.players.get(otherId)?.alive) return;
+          const op = other.body.translation();
+          if (op.y < -2) return;
+          const d = Math.hypot(op.x - pos.x, op.z - pos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            targetV = other;
+          }
+        });
+      }
+      if (targetV) {
+        const tv = targetV as ServerVehicleBody;
+        const op = tv.body.translation();
+        const ov = tv.body.linvel();
+        const dist = Math.hypot(op.x - pos.x, op.z - pos.z);
+        const lead = Math.min(0.45, dist / 45);
+        tx = Math.max(-safeLimit, Math.min(safeLimit, op.x + ov.x * lead));
+        tz = Math.max(-safeLimit, Math.min(safeLimit, op.z + ov.z * lead));
+        wantsNitro = dist > 6 && dist < 24 && v.nitroFuel > 25;
+      }
     }
 
     const dx = tx - pos.x;
@@ -376,10 +409,10 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
     const dot = fx * ndx + fz * ndz;
 
     return {
-      throttle: dot < -0.5 ? 0.55 : 1,
-      steer: Math.max(-1, Math.min(1, crossY * 2.4)),
-      drift: Math.abs(crossY) > 0.75,
-      nitro: wantsNitro && dot > 0.75,
+      throttle: dot < -0.55 ? 0.55 : 1,
+      steer: Math.max(-1, Math.min(1, crossY * 2.6)),
+      drift: Math.abs(crossY) > 0.7 && Math.hypot(lv.x, lv.z) > 11,
+      nitro: wantsNitro && dot > 0.8,
       horn: false,
     };
   }

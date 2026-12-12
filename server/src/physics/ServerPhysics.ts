@@ -232,22 +232,23 @@ export class ServerPhysics {
       v.nitroFuel = Math.min(v.config.nitroMaxFuel, v.nitroFuel + v.config.nitroRegenPerSec * dt);
     }
 
+    const effectiveThrottle = v.isNitroActive ? Math.max(input.throttle, 1) : input.throttle;
     const vForward = lv.x * fx + lv.z * fz;
     const vLateral = lv.x * rx + lv.z * rz;
     const speedAbs = Math.hypot(vForward, vLateral);
 
     if (v.isGrounded) {
       const topSpeed = v.config.maxSpeed + (v.isNitroActive ? v.config.nitroBonusSpeed : 0);
-      v.isBraking = input.throttle < -0.05 && vForward > 0.5;
+      v.isBraking = effectiveThrottle < -0.05 && vForward > 0.5;
       const isHandbrakeDrift = input.drift && speedAbs > 4.5;
 
       let nextForward = vForward;
-      if (input.throttle > 0.05) {
+      if (effectiveThrottle > 0.05) {
         const accel = v.config.acceleration + (v.isNitroActive ? v.config.nitroAcceleration : 0);
-        nextForward = Math.min(topSpeed, nextForward + input.throttle * accel * dt);
-      } else if (input.throttle < -0.05) {
+        nextForward = Math.min(topSpeed, nextForward + effectiveThrottle * accel * dt);
+      } else if (effectiveThrottle < -0.05) {
         const accel = v.isBraking ? v.config.acceleration * 2.2 : v.config.reverseAcceleration;
-        nextForward = Math.max(-v.config.maxReverseSpeed, nextForward + input.throttle * accel * dt);
+        nextForward = Math.max(-v.config.maxReverseSpeed, nextForward + effectiveThrottle * accel * dt);
       } else {
         nextForward *= Math.exp(-(isHandbrakeDrift ? 1.8 : 2.2) * dt);
       }

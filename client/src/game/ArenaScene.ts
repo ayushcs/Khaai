@@ -515,8 +515,8 @@ export class ArenaScene {
     });
 
     const bannerMesh = new THREE.Mesh(bannerGeo, bannerMat);
-    // Rotate into local YZ plane so the banner faces radially toward/away from the arena
-    bannerMesh.rotation.y = Math.PI / 2;
+    // Rotate -90 deg so the front face (+Z) points inward (-X) toward the arena (not mirrored)
+    bannerMesh.rotation.y = -Math.PI / 2;
     bannerMesh.position.set(0, -3.4 - bannerHeight / 2, 0);
     bannerPivot.add(bannerMesh);
 
