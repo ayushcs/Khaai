@@ -51,6 +51,7 @@ export class InputManager {
       drift: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       nitro: this.keys.has('Space'),
       horn: this.keys.has('KeyE'),
+      jump: this.keys.has('KeyF') || this.keys.has('KeyJ'),
     };
   }
 

@@ -118,15 +118,68 @@ export class PhysicsWorld {
     this.world.removeRigidBody(body);
   }
 
+  setArenaEnabled(enabled: boolean): void {
+    this.arenaCollider.setEnabled(enabled);
+  }
+
+  createStaticBox(
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    rotX = 0,
+    rotY = 0
+  ): RAPIER.RigidBody {
+    const cx = Math.cos(rotX * 0.5);
+    const sx = Math.sin(rotX * 0.5);
+    const cy = Math.cos(rotY * 0.5);
+    const sy = Math.sin(rotY * 0.5);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.fixed()
+        .setTranslation(x, y, z)
+        .setRotation({
+          x: sx * cy,
+          y: cx * sy,
+          z: -sx * sy,
+          w: cx * cy,
+        })
+    );
+    this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.15).setRestitution(0.2),
+      body
+    );
+    return body;
+  }
+
+  createKinematicBox(
+    x: number,
+    y: number,
+    z: number,
+    hx: number,
+    hy: number,
+    hz: number
+  ): RAPIER.RigidBody {
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(x, y, z)
+    );
+    this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz).setFriction(0.1).setRestitution(0.85),
+      body
+    );
+    return body;
+  }
+
   isGrounded(body: RAPIER.RigidBody, halfHeight: number, excludeCollider: RAPIER.Collider): boolean {
     const pos = body.translation();
     const ray = new RAPIER.Ray(
       { x: pos.x, y: pos.y, z: pos.z },
       { x: 0, y: -1, z: 0 }
     );
-    const maxToi = halfHeight + 0.55;
+    const maxToi = halfHeight + 0.6;
     const hit = this.world.castRay(ray, maxToi, true, undefined, undefined, excludeCollider);
-    return hit !== null && hit.collider.handle === this.arenaCollider.handle;
+    return hit !== null;
   }
 
   step(onCollisionStart?: (handleA: number, handleB: number) => void): void {

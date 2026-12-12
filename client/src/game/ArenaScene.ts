@@ -284,6 +284,10 @@ export class ArenaScene {
     this.scene.add(this.warmupBarriers);
   }
 
+  setPlatformVisible(visible: boolean): void {
+    this.platformGroup.visible = visible;
+  }
+
   setWarmupBarriersVisible(visible: boolean): void {
     this.warmupBarriers.visible = visible;
   }
@@ -338,9 +342,10 @@ export class ArenaScene {
 
     for (let i = 0; i < peakCount; i++) {
       const angle = (i / peakCount) * Math.PI * 2 + (i % 3) * 0.08;
-      const dist = 125 + (i % 4) * 28;
-      const height = 65 + (i % 5) * 24;
-      const radius = 24 + (i % 3) * 10;
+      // Keep canyon walls well clear of both the 60x60 arena and long Stunt Rush courses
+      const dist = 195 + (i % 4) * 32;
+      const height = 75 + (i % 5) * 26;
+      const radius = 26 + (i % 3) * 10;
 
       this.dummy.position.set(
         Math.cos(angle) * dist,

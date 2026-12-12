@@ -26,6 +26,7 @@ export class VehicleController {
   public envSlipperyFloor = false;
 
   private knockbackTimer = 0;
+  private jumpCooldown = 0;
 
   private readonly quat = new THREE.Quaternion();
   private readonly forward = new THREE.Vector3();
@@ -59,6 +60,7 @@ export class VehicleController {
     this.isDrifting = false;
     this.isBraking = false;
     this.knockbackTimer = 0;
+    this.jumpCooldown = 0;
     this.lastHitById = null;
     this.lastHitTime = 0;
     this.effects.shield = 0;
@@ -95,6 +97,9 @@ export class VehicleController {
   step(input: InputState, dt: number): void {
     if (this.knockbackTimer > 0) {
       this.knockbackTimer = Math.max(0, this.knockbackTimer - dt);
+    }
+    if (this.jumpCooldown > 0) {
+      this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
     }
     if (this.effects.shield > 0) this.effects.shield = Math.max(0, this.effects.shield - dt);
     if (this.effects.giant_bumper > 0) this.effects.giant_bumper = Math.max(0, this.effects.giant_bumper - dt);
@@ -219,6 +224,12 @@ export class VehicleController {
         },
         true
       );
+
+      // Arcade Jump (used in Stunt Rush mode)
+      if (input.jump && this.jumpCooldown <= 0) {
+        this.body.applyImpulse({ x: 0, y: 15.5 * this.config.mass, z: 0 }, true);
+        this.jumpCooldown = 0.65;
+      }
     } else {
       // Airborne: slight air steering & mild forward nudge, let gravity do its thing
       this.isDrifting = false;

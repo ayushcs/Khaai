@@ -8,6 +8,7 @@ export interface InputState {
   drift: boolean;   // Handbrake / arcade drift (Shift)
   nitro: boolean;   // Boost (Space)
   horn: boolean;    // Horn (E)
+  jump?: boolean;   // Jump (F / J in Stunt Rush)
 }
 
 export interface Vec3 {

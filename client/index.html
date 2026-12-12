@@ -23,6 +23,7 @@
           <div class="menu-buttons">
             <button id="menu-mp-btn" class="menu-btn primary" type="button">🌐 PLAY MULTIPLAYER</button>
             <button id="menu-play-btn" class="menu-btn" type="button">🤖 SOLO VS BOTS</button>
+            <button id="menu-stunt-btn" class="menu-btn" type="button">🏁 STUNT RUSH</button>
             <button id="menu-garage-btn" class="menu-btn" type="button">🚗 VEHICLE GARAGE</button>
             <button id="menu-howto-btn" class="menu-btn" type="button">❓ HOW TO PLAY</button>
             <button id="menu-settings-btn" class="menu-btn" type="button">⚙️ SETTINGS</button>
@@ -42,7 +43,7 @@
           </div>
           <div class="controls-hint">
             <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows: Drive &amp; Brake/Rev</span>
-            <span><kbd>SHIFT</kbd>: Drift &nbsp;|&nbsp; <kbd>SPACE</kbd>: Nitro</span>
+            <span><kbd>SHIFT</kbd>: Drift &nbsp;|&nbsp; <kbd>SPACE</kbd>: Nitro &nbsp;|&nbsp; <kbd>F</kbd>: Jump (Stunt)</span>
             <span><kbd>E</kbd>: Horn &nbsp;|&nbsp; <kbd>M</kbd>: Mute &nbsp;|&nbsp; <kbd>ENTER</kbd>: Ready</span>
           </div>
         </div>
@@ -76,7 +77,10 @@
         <!-- Mobile Touch Controls (Two-Thumb Layout) -->
         <div id="mobile-controls" class="mobile-controls hidden">
           <div class="mobile-left">
-            <button id="btn-nitro" class="touch-btn circle nitro" type="button">⚡<br /><span>NITRO</span></button>
+            <div class="mobile-row">
+              <button id="btn-drift" class="touch-btn circle small" type="button">DRIFT</button>
+              <button id="btn-respawn" class="touch-btn circle small hidden" type="button">↩️<br /><span>RETRY</span></button>
+            </div>
             <div class="mobile-steer-zone" id="mobile-steer-zone">
               <button id="btn-left" class="touch-btn circle steer" type="button">◀</button>
               <button id="btn-right" class="touch-btn circle steer" type="button">▶</button>
@@ -84,8 +88,9 @@
           </div>
           <div class="mobile-right">
             <div class="mobile-row">
+              <button id="btn-jump" class="touch-btn circle small hidden" type="button">🦘<br /><span>JUMP</span></button>
               <button id="btn-horn" class="touch-btn circle small" type="button">📣</button>
-              <button id="btn-drift" class="touch-btn circle small" type="button">DRIFT</button>
+              <button id="btn-nitro" class="touch-btn circle nitro" type="button">⚡<br /><span>NITRO</span></button>
             </div>
             <div class="mobile-row">
               <button id="btn-brake" class="touch-btn circle brake" type="button">REV<br /><span>BRAKE</span></button>
@@ -100,6 +105,16 @@
         <!-- Elimination / Spectator Notice -->
         <div id="fall-banner" class="fall-banner hidden">
           YOU GOT SLAMMED! SPECTATING...
+        </div>
+
+        <!-- Stunt Level Clear Modal -->
+        <div id="stunt-clear-overlay" class="winner-overlay hidden">
+          <div class="winner-card">
+            <div class="winner-crown">🏁</div>
+            <div class="winner-title" id="stunt-clear-title">LEVEL 1 CLEARED!</div>
+            <div class="winner-sub" id="stunt-clear-time">TIME: 00:18</div>
+            <button id="next-level-btn" class="rematch-btn" type="button">NEXT LEVEL →</button>
+          </div>
         </div>
 
         <!-- Winner / Rematch Modal -->

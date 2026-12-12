@@ -19,7 +19,9 @@ export class MobileControls {
   private drift = false;
   private nitro = false;
   private horn = false;
+  private jump = false;
 
+  public onRespawn?: () => void;
   public readonly isMobileDevice: boolean;
 
   constructor() {
@@ -37,6 +39,16 @@ export class MobileControls {
     this.bindHold('btn-drift', (v) => (this.drift = v));
     this.bindHold('btn-nitro', (v) => (this.nitro = v));
     this.bindHold('btn-horn', (v) => (this.horn = v));
+    this.bindHold('btn-jump', (v) => (this.jump = v));
+    document.getElementById('btn-respawn')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.onRespawn?.();
+    });
+  }
+
+  setStuntMode(enabled: boolean): void {
+    document.getElementById('btn-jump')?.classList.toggle('hidden', !enabled);
+    document.getElementById('btn-respawn')?.classList.toggle('hidden', !enabled);
   }
 
   setVisible(visible: boolean): void {
@@ -132,6 +144,7 @@ export class MobileControls {
       drift: kb.drift || this.drift,
       nitro: kb.nitro || this.nitro,
       horn: kb.horn || this.horn,
+      jump: kb.jump || this.jump,
     };
   }
 }

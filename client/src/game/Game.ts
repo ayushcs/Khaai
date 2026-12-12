@@ -20,6 +20,7 @@ import { MobileControls } from './MobileControls.js';
 import { MultiplayerClient } from '../network/MultiplayerClient.js';
 import { PhysicsWorld } from './PhysicsWorld.js';
 import { PowerUpManager } from './PowerUpManager.js';
+import { StuntCourse } from './StuntCourse.js';
 import { VehicleController } from './VehicleController.js';
 import { VehicleVisual } from './VehicleVisual.js';
 
@@ -55,6 +56,7 @@ export class Game {
   private readonly audio: AudioManager;
   private readonly physics: PhysicsWorld;
   private readonly powerUps: PowerUpManager;
+  private readonly stuntCourse: StuntCourse;
   private readonly mp = new MultiplayerClient();
   private readonly assetLoader = new AssetLoader();
 
@@ -101,10 +103,20 @@ export class Game {
   private readonly winnerNameEl = document.getElementById('winner-name')!;
   private readonly winnerStatsEl = document.getElementById('winner-stats')!;
   private readonly rematchBtn = document.getElementById('rematch-btn')!;
+  private readonly stuntClearOverlay = document.getElementById('stunt-clear-overlay')!;
+  private readonly stuntClearTitle = document.getElementById('stunt-clear-title')!;
+  private readonly stuntClearTime = document.getElementById('stunt-clear-time')!;
+  private readonly nextLevelBtn = document.getElementById('next-level-btn')!;
   private readonly muteBtn = document.getElementById('mute-btn')!;
 
   private selectedVehicleId: VehicleClassId = DEFAULT_VEHICLE_ID;
   private isMultiplayer = false;
+  private isStuntMode = false;
+  private stuntLevel = 1;
+  private stuntElapsed = 0;
+  private stuntCleared = false;
+  private stuntStuckTimer = 0;
+  private stuntFallCount = 0;
   private matchPhase: MatchPhase = 'warmup';
   private inMenu = true;
   private lastLobbyRenderKey = '';
@@ -157,6 +169,7 @@ export class Game {
     this.mobileControls = new MobileControls();
     this.audio = new AudioManager();
     this.powerUps = new PowerUpManager(this.arenaScene.scene);
+    this.stuntCourse = new StuntCourse(this.arenaScene.scene, this.physics);
 
     this.spawnAllActors();
     this.renderGarageCards();
@@ -231,7 +244,9 @@ export class Game {
 
     document.getElementById('menu-play-btn')!.addEventListener('click', () => {
       this.isMultiplayer = false;
+      this.isStuntMode = false;
       this.inMenu = false;
+      this.mobileControls.setStuntMode(false);
       this.hudInfoBtn.classList.add('hidden');
       this.exitRoomBtn.classList.remove('hidden');
       this.menuOverlay.classList.add('hidden');
@@ -240,6 +255,12 @@ export class Game {
         lock?: (o: string) => Promise<void>;
       };
       orientation?.lock?.('landscape').catch(() => {});
+    });
+    document.getElementById('menu-stunt-btn')!.addEventListener('click', () => {
+      this.startStuntRush(1);
+    });
+    this.nextLevelBtn.addEventListener('click', () => {
+      this.startStuntRush(this.stuntLevel + 1);
     });
     document.getElementById('menu-garage-btn')!.addEventListener('click', () => {
       this.renderGarageCards();
@@ -301,6 +322,19 @@ export class Game {
     });
 
     this.input.onToggleMute = () => this.handleToggleMute();
+    const respawnAtCheckpoint = () => {
+      if (this.isStuntMode && !this.stuntCleared) {
+        const player = this.actors[0];
+        if (player) {
+          this.stuntStuckTimer = 0;
+          player.controller.reset(this.stuntCourse.respawnPos, this.stuntCourse.respawnYaw);
+          this.syncActorVisual(player);
+          this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+        }
+      }
+    };
+    this.input.onRespawn = respawnAtCheckpoint;
+    this.mobileControls.onRespawn = respawnAtCheckpoint;
     this.muteBtn.addEventListener('click', () => this.handleToggleMute());
     this.garageCloseBtn.addEventListener('click', () => this.closeGarage());
     this.readyBtn.addEventListener('click', () => this.startCountdown());
@@ -1082,9 +1116,66 @@ export class Game {
     }
   }
 
+  private startStuntRush(level: number): void {
+    this.isMultiplayer = false;
+    this.isStuntMode = true;
+    this.stuntLevel = level;
+    this.stuntElapsed = 0;
+    this.stuntCleared = false;
+    this.stuntStuckTimer = 0;
+    this.stuntFallCount = 0;
+    this.inMenu = false;
+
+    this.menuOverlay.classList.add('hidden');
+    this.stuntClearOverlay.classList.add('hidden');
+    this.winnerOverlay.classList.add('hidden');
+    this.fallBanner.classList.add('hidden');
+    this.hudOverlay.classList.remove('hidden');
+    this.hudInfoBtn.classList.add('hidden');
+    this.exitRoomBtn.classList.remove('hidden');
+    this.warmupActionsEl.classList.add('hidden');
+    this.mobileControls.setStuntMode(true);
+
+    // Hide battle arena & bots
+    this.arenaScene.setPlatformVisible(false);
+    this.arenaScene.setWarmupBarriersVisible(false);
+    this.physics.setArenaEnabled(false);
+    this.physics.setWarmupWallsEnabled(false);
+    this.powerUps.reset();
+    this.killFeedEl.innerHTML = '';
+
+    for (let i = 1; i < this.actors.length; i++) {
+      this.actors[i].alive = false;
+      this.actors[i].visual.root.visible = false;
+    }
+
+    this.stuntCourse.buildLevel(level);
+    const player = this.actors[0];
+    if (player) {
+      player.alive = true;
+      player.visual.root.visible = true;
+      player.controller.reset(this.stuntCourse.startPos, 0);
+      this.syncActorVisual(player);
+      this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+    }
+
+    this.matchPhase = 'playing';
+    this.aliveCountEl.textContent = `LEVEL ${level}`;
+    this.phaseStatusEl.textContent = 'STUNT RUSH — REACH FINISH! (F: JUMP)';
+    this.matchTimerEl.textContent = '00:00';
+  }
+
   private exitSoloToMenu(): void {
     this.inMenu = true;
     this.audio.stopVehicleLoops();
+    if (this.isStuntMode) {
+      this.isStuntMode = false;
+      this.stuntCourse.clear();
+      this.stuntClearOverlay.classList.add('hidden');
+      this.arenaScene.setPlatformVisible(true);
+      this.physics.setArenaEnabled(true);
+      this.mobileControls.setStuntMode(false);
+    }
     this.resetMatch();
     this.exitRoomBtn.classList.add('hidden');
     this.hudOverlay.classList.add('hidden');
@@ -1376,6 +1467,117 @@ export class Game {
       return;
     }
 
+    const fixedDt = ARENA_CONFIG.fixedTimestep;
+
+    if (this.isStuntMode) {
+      if (!this.stuntCleared) {
+        this.stuntElapsed += frameDt;
+        const total = Math.floor(this.stuntElapsed);
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        this.matchTimerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+      const player = this.actors[0];
+      const stuntInput: InputState = this.stuntCleared
+        ? { throttle: 0, steer: 0, drift: false, nitro: false, horn: false, jump: false }
+        : playerInput;
+
+      while (this.accumulator >= fixedDt) {
+        if (player?.alive) {
+          player.controller.step(stuntInput, fixedDt);
+          if (!this.stuntCleared) {
+            this.stuntCourse.step(
+              fixedDt,
+              player.controller,
+              () => this.showToast('🚩 CHECKPOINT SAVED!'),
+              () => this.showToast('⚡ BOOST PAD!'),
+              () => {
+                if (this.stuntCleared) return;
+                this.stuntCleared = true;
+                this.audio.stopVehicleLoops();
+                this.stuntClearTitle.textContent = `LEVEL ${this.stuntLevel} CLEARED!`;
+                this.stuntClearTime.textContent = `TIME: ${this.matchTimerEl.textContent}`;
+                this.stuntClearOverlay.classList.remove('hidden');
+              }
+            );
+          }
+        }
+        this.physics.step();
+        this.accumulator -= fixedDt;
+      }
+
+      if (player?.alive) {
+        this.syncActorVisual(player);
+        const telemetry = player.controller.getTelemetry();
+        player.visual.update(
+          frameDt,
+          telemetry.speed,
+          stuntInput.steer,
+          player.controller.isNitroActive,
+          player.controller.isDrifting,
+          player.controller.isBraking,
+          false,
+          null
+        );
+        if (telemetry.position.y < this.stuntCourse.minFallY && !this.stuntCleared) {
+          this.audio.playFall();
+          this.stuntFallCount += 1;
+          this.stuntStuckTimer = 0;
+          this.showToast(
+            this.stuntFallCount >= 2
+              ? this.mobileControls.isMobileDevice
+                ? '💡 TIP: Hit cyan Boost Pad + hold ⚡ NITRO before ramps!'
+                : '💡 TIP: Hit cyan Boost Pad + hold NITRO (Space) before ramps!'
+              : '↩️ RESPAWNED AT CHECKPOINT'
+          );
+          player.controller.reset(this.stuntCourse.respawnPos, this.stuntCourse.respawnYaw);
+          this.syncActorVisual(player);
+          this.chaseCamera.snapTo(player.visual.root.position, player.visual.root.quaternion);
+        } else {
+          // Stuck hint detector
+          if (!this.stuntCleared && Math.abs(stuntInput.throttle) > 0.1 && telemetry.speed < 1.8) {
+            this.stuntStuckTimer += frameDt;
+            if (this.stuntStuckTimer >= 2.6) {
+              this.stuntStuckTimer = -4.0; // cooldown before repeating hint
+              this.showToast(
+                this.mobileControls.isMobileDevice
+                  ? '💡 STUCK? Tap ↩️ RETRY or 🦘 JUMP!'
+                  : '💡 STUCK? Press R for Checkpoint, or F to Jump!'
+              );
+            }
+          } else if (telemetry.speed >= 2.5) {
+            this.stuntStuckTimer = 0;
+          }
+          this.tmpPos.set(telemetry.position.x, telemetry.position.y, telemetry.position.z);
+          this.tmpQuat.copy(player.visual.root.quaternion);
+          this.chaseCamera.update(
+            frameDt,
+            this.tmpPos,
+            this.tmpQuat,
+            telemetry.speed,
+            telemetry.position.y < -4
+          );
+        }
+        this.audio.updateVehicleAudio(
+          frameDt,
+          telemetry.speed,
+          telemetry.maxSpeed,
+          Math.abs(stuntInput.throttle) > 0.05 && !this.stuntCleared,
+          player.controller.isDrifting,
+          player.controller.isBraking,
+          player.controller.isNitroActive,
+          stuntInput.horn,
+          player.controller.config.hornType,
+          0
+        );
+        this.hudSpeed.textContent = String(Math.round(telemetry.speed * 3.6));
+        this.hudNitro.style.width = `${Math.max(0, Math.min(100, telemetry.nitroFuel))}%`;
+      }
+      this.arenaScene.update(frameDt);
+      this.renderer.render(this.arenaScene.scene, this.chaseCamera.camera);
+      return;
+    }
+
     this.updateCountdown(frameDt);
     this.updateArenaEventsAndShrink(frameDt);
     this.powerUps.update(
@@ -1384,7 +1586,6 @@ export class Game {
       this.matchPhase === 'playing'
     );
 
-    const fixedDt = ARENA_CONFIG.fixedTimestep;
     const actorInputs = new Map<VehicleActor, InputState>();
 
     const allowDrive = !this.inMenu && (this.matchPhase === 'warmup' || this.matchPhase === 'playing');
