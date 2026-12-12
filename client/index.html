@@ -76,21 +76,23 @@
           </div>
         </div>
 
-        <!-- Mobile Touch Controls -->
+        <!-- Mobile Touch Controls (Two-Thumb Layout) -->
         <div id="mobile-controls" class="mobile-controls hidden">
           <div class="mobile-left">
-            <button id="btn-left" class="touch-btn steer" type="button">◀</button>
-            <button id="btn-right" class="touch-btn steer" type="button">▶</button>
+            <button id="btn-nitro" class="touch-btn circle nitro" type="button">⚡<br /><span>NITRO</span></button>
+            <div class="mobile-steer-zone" id="mobile-steer-zone">
+              <button id="btn-left" class="touch-btn circle steer" type="button">◀</button>
+              <button id="btn-right" class="touch-btn circle steer" type="button">▶</button>
+            </div>
           </div>
           <div class="mobile-right">
             <div class="mobile-row">
-              <button id="btn-horn" class="touch-btn small" type="button">📣</button>
-              <button id="btn-drift" class="touch-btn small" type="button">DRIFT</button>
-              <button id="btn-nitro" class="touch-btn nitro" type="button">NITRO</button>
+              <button id="btn-horn" class="touch-btn circle small" type="button">📣</button>
+              <button id="btn-drift" class="touch-btn circle small" type="button">DRIFT</button>
             </div>
             <div class="mobile-row">
-              <button id="btn-brake" class="touch-btn brake" type="button">BRAKE<br />/ REV</button>
-              <button id="btn-gas" class="touch-btn gas" type="button">GAS</button>
+              <button id="btn-brake" class="touch-btn circle brake" type="button">REV<br /><span>BRAKE</span></button>
+              <button id="btn-gas" class="touch-btn circle gas" type="button">⏫<br /><span>GAS</span></button>
             </div>
           </div>
         </div>
@@ -190,7 +192,7 @@
                 <option value="low">Low (Performance)</option>
               </select>
             </label>
-            <label class="setting-row">
+            <label class="setting-row" id="setting-touch-row">
               <span>Mobile Touch Controls</span>
               <input id="setting-touch" type="checkbox" />
             </label>
@@ -198,6 +200,10 @@
               <span>Mute Audio</span>
               <input id="setting-mute" type="checkbox" />
             </label>
+            <div class="setting-row">
+              <span>Vehicle</span>
+              <button id="settings-change-car-btn" class="menu-btn compact-btn" type="button">🚗 CHANGE CAR</button>
+            </div>
           </div>
         </div>
       </div>

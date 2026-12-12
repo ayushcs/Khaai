@@ -979,6 +979,138 @@ body.mobile-controls-on .powerup-toast {
   font-weight: 700;
 }
 
+/* Hide laptop keyboard hints on mobile or when touch controls are active */
+body.mobile-controls-on .controls-hint,
+body.is-mobile-device .controls-hint {
+  display: none;
+}
+
+/* Hide touch-toggle in Settings on mobile since touch controls are always on */
+body.is-mobile-device #setting-touch-row {
+  display: none;
+}
+
+.compact-btn {
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+.mobile-steer-zone {
+  display: flex;
+  gap: 12px;
+  touch-action: none;
+}
+
+.mobile-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.touch-btn.circle {
+  border-radius: 999px;
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.05;
+}
+
+.touch-btn.circle span {
+  font-size: 10px;
+  letter-spacing: 0.5px;
+}
+
+@media (max-height: 540px) {
+  .menu-card {
+    padding: 14px 22px;
+    max-height: 92vh;
+    overflow-y: auto;
+    min-width: 340px;
+  }
+  .menu-logo {
+    font-size: 36px;
+  }
+  .menu-sub {
+    font-size: 10px;
+    margin: 4px 0 12px;
+  }
+  .menu-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .menu-btn {
+    font-size: 13px;
+    padding: 8px 12px;
+  }
+  .menu-btn.primary {
+    grid-column: 1 / -1;
+    font-size: 14px;
+    padding: 9px 14px;
+  }
+  .garage-overlay {
+    align-items: flex-start;
+    padding: 10px 16px;
+    overflow-y: auto;
+  }
+  .garage-modal {
+    padding: 14px 18px;
+    max-height: 92vh;
+  }
+  .garage-header {
+    margin-bottom: 10px;
+  }
+  .garage-header h2 {
+    font-size: 20px;
+  }
+  .hud-top-center {
+    top: 8px;
+    gap: 4px;
+  }
+  .alive-pill,
+  .timer-pill {
+    font-size: 13px;
+    padding: 4px 10px;
+  }
+  .phase-pill {
+    font-size: 10px;
+    padding: 2px 9px;
+  }
+  .ready-btn,
+  .garage-btn {
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+  .touch-btn.steer {
+    width: 66px;
+    height: 66px;
+    font-size: 24px;
+  }
+  .touch-btn.gas {
+    width: 74px;
+    height: 74px;
+    font-size: 20px;
+  }
+  .touch-btn.brake {
+    width: 66px;
+    height: 66px;
+    font-size: 11px;
+  }
+  .touch-btn.nitro {
+    width: 62px;
+    height: 62px;
+    font-size: 18px;
+  }
+  .touch-btn.small {
+    width: 54px;
+    height: 44px;
+    font-size: 11px;
+  }
+}
+
 @media (max-width: 900px) and (orientation: portrait) and (pointer: coarse) {
   .rotate-overlay {
     display: flex;

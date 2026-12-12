@@ -13,7 +13,7 @@ const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
   .filter(Boolean);
 
 function resolveCorsOrigin(requestOrigin?: string): string {
-  if (!allowedOrigins.length) return requestOrigin || '*';
+  if (!allowedOrigins.length) return requestOrigin || 'http://localhost:5173';
   if (requestOrigin && allowedOrigins.includes(requestOrigin)) return requestOrigin;
   return allowedOrigins[0];
 }
@@ -27,16 +27,22 @@ app.use(
 );
 app.use(express.json());
 
-// Allow Colyseus matchmake XHR requests with credentials from any dev/prod origin
+// Allow Colyseus matchmake XHR/fetch requests with credentials from any dev/prod origin
 const ctrl = matchMaker.controller as unknown as {
-  getCorsHeaders?: (headers?: Record<string, string | string[] | undefined>) => Record<string, string>;
+  getCorsHeaders?: (headers?: Record<string, unknown> & { get?: (k: string) => string | null }) => Record<string, string>;
 };
-ctrl.getCorsHeaders = (headers) => ({
-  'Access-Control-Allow-Origin': resolveCorsOrigin(headers?.origin as string | undefined),
-  'Access-Control-Allow-Credentials': 'true',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization',
-});
+ctrl.getCorsHeaders = (headers) => {
+  const origin =
+    typeof headers?.get === 'function'
+      ? headers.get('origin') ?? undefined
+      : (headers?.origin as string | undefined);
+  return {
+    'Access-Control-Allow-Origin': resolveCorsOrigin(origin),
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Origin, X-Requested-With, Content-Type, Accept, Authorization',
+  };
+};
 
 app.get('/health', (_req, res) => {
   res.json({ ok: true, game: 'KHAAI' });

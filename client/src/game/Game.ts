@@ -105,6 +105,7 @@ export class Game {
   private isMultiplayer = false;
   private matchPhase: MatchPhase = 'warmup';
   private inMenu = true;
+  private lastLobbyRenderKey = '';
   private countdownTimer = 0;
   private lastCountdownStep = '';
   private beginBannerTimer = 0;
@@ -259,6 +260,11 @@ export class Game {
     });
     document.getElementById('settings-close-btn')!.addEventListener('click', () => {
       this.settingsOverlay.classList.add('hidden');
+    });
+    document.getElementById('settings-change-car-btn')!.addEventListener('click', () => {
+      this.settingsOverlay.classList.add('hidden');
+      this.renderGarageCards();
+      this.garageOverlay.classList.remove('hidden');
     });
 
     const sensInput = document.getElementById('setting-sens') as HTMLInputElement;
@@ -998,6 +1004,7 @@ export class Game {
   private async leaveMultiplayerToMenu(notice?: string): Promise<void> {
     this.isMultiplayer = false;
     this.inMenu = true;
+    this.lastLobbyRenderKey = '';
     this.audio.stopVehicleLoops();
 
     for (const view of this.remoteViews.values()) {
@@ -1199,25 +1206,38 @@ export class Game {
     }
 
     this.aliveCountEl.textContent = `ALIVE: ${aliveCount} / ${totalCount}`;
-    this.lobbyPlayersListEl.innerHTML = '';
+
+    let lobbyKey = `${state.phase}|${state.hostId}|`;
     if (state.phase === 'warmup') {
       state.players.forEach((p, id) => {
-        const chip = document.createElement('span');
-        chip.className = `lobby-player-chip${p.ready ? ' ready' : ''}`;
-        const hostTag = id === state.hostId ? '👑 HOST · ' : '';
-        const specTag = p.isSpectator ? ' (SPECTATOR)' : '';
-        chip.textContent = `${hostTag}${p.name}${specTag}${!p.isSpectator && p.ready ? ' ✅' : ''}`;
-        if (isHost && id !== room.sessionId) {
-          const kickBtn = document.createElement('button');
-          kickBtn.className = 'kick-chip-btn';
-          kickBtn.type = 'button';
-          kickBtn.title = `Kick ${p.name}`;
-          kickBtn.textContent = '✕';
-          kickBtn.addEventListener('click', () => this.mp.sendKick(id));
-          chip.appendChild(kickBtn);
-        }
-        this.lobbyPlayersListEl.appendChild(chip);
+        lobbyKey += `${id}:${p.name}:${p.ready}:${p.isSpectator};`;
       });
+    }
+    if (lobbyKey !== this.lastLobbyRenderKey) {
+      this.lastLobbyRenderKey = lobbyKey;
+      this.lobbyPlayersListEl.innerHTML = '';
+      if (state.phase === 'warmup') {
+        state.players.forEach((p, id) => {
+          const chip = document.createElement('span');
+          chip.className = `lobby-player-chip${p.ready ? ' ready' : ''}`;
+          const hostTag = id === state.hostId ? '👑 HOST · ' : '';
+          const specTag = p.isSpectator ? ' (SPECTATOR)' : '';
+          chip.textContent = `${hostTag}${p.name}${specTag}${!p.isSpectator && p.ready ? ' ✅' : ''}`;
+          if (isHost && id !== room.sessionId) {
+            const kickBtn = document.createElement('button');
+            kickBtn.className = 'kick-chip-btn';
+            kickBtn.type = 'button';
+            kickBtn.title = `Kick ${p.name}`;
+            kickBtn.textContent = '✕';
+            kickBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              this.mp.sendKick(id);
+            });
+            chip.appendChild(kickBtn);
+          }
+          this.lobbyPlayersListEl.appendChild(chip);
+        });
+      }
     }
     this.lobbyPlayersListEl.classList.toggle('hidden', state.phase !== 'warmup');
     this.warmupActionsEl.classList.toggle(
@@ -1308,7 +1328,9 @@ export class Game {
     }
 
     const kbInput = this.input.getState();
-    const playerInput = this.inMenu ? kbInput : this.mobileControls.mergeInto(kbInput);
+    const playerInput = this.inMenu
+      ? kbInput
+      : this.mobileControls.mergeInto(kbInput, frameDt);
 
     if (this.isMultiplayer) {
       this.updateMultiplayerFrame(frameDt, playerInput);
