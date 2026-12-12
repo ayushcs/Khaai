@@ -15,7 +15,7 @@ export class BotAI {
   private stuckTimer = 0;
   private reverseTimer = 0;
   private reverseSteer = 1;
-  private focusPlayer = Math.random() < 0.4;
+  private focusPlayer = Math.random() < 0.1;
   private retargetTimer = 2 + Math.random() * 3;
 
   computeInput(
@@ -23,7 +23,8 @@ export class BotAI {
     opponents: VehicleController[],
     dt: number,
     arenaScale = 1.0,
-    playerController?: VehicleController | null
+    playerController?: VehicleController | null,
+    matchProgress = 0
   ): InputState {
     const pos = self.body.translation();
     const rot = self.body.rotation();
@@ -37,7 +38,8 @@ export class BotAI {
 
     this.retargetTimer -= dt;
     if (this.retargetTimer <= 0) {
-      this.focusPlayer = Math.random() < 0.4;
+      const targetChance = 0.1 + 0.15 * THREE.MathUtils.clamp(matchProgress, 0, 1);
+      this.focusPlayer = Math.random() < targetChance;
       this.retargetTimer = 2.5 + Math.random() * 2.5;
     }
 

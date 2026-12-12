@@ -367,11 +367,38 @@ export class Game {
   }
 
   private toggleFullscreen(): void {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    const isFs = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+    if (!isFs) {
+      const req = root.requestFullscreen
+        ? root.requestFullscreen({ navigationUI: 'hide' })
+        : root.webkitRequestFullscreen?.();
+      if (req && typeof (req as Promise<void>).then === 'function') {
+        (req as Promise<void>).catch(() => {
+          this.showToast('Fullscreen blocked — use browser menu or Add to Home Screen');
+        });
+      } else if (!root.requestFullscreen && !root.webkitRequestFullscreen) {
+        this.showToast('Use Share → Add to Home Screen for fullscreen on iOS');
+      }
     } else {
-      document.exitFullscreen?.().catch(() => {});
+      const exit = doc.exitFullscreen ? doc.exitFullscreen() : doc.webkitExitFullscreen?.();
+      if (exit && typeof (exit as Promise<void>).catch === 'function') {
+        (exit as Promise<void>).catch(() => {});
+      }
     }
+  }
+
+  private showToast(text: string): void {
+    this.powerupToastEl.textContent = text;
+    this.powerupToastEl.classList.remove('hidden');
+    this.toastTimer = 3.0;
   }
 
   private openGarage(): void {
@@ -1373,9 +1400,17 @@ export class Game {
           .filter((o) => o !== actor && o.alive)
           .map((o) => o.controller);
         const humanPlayer = this.actors[0]?.alive ? this.actors[0].controller : null;
+        const matchProgress = Math.max(0, Math.min(1, (120 - this.matchTimeLeft) / 120));
         actorInputs.set(
           actor,
-          actor.ai.computeInput(actor.controller, opponents, frameDt, this.arenaScale, humanPlayer)
+          actor.ai.computeInput(
+            actor.controller,
+            opponents,
+            frameDt,
+            this.arenaScale,
+            humanPlayer,
+            matchProgress
+          )
         );
       }
     }

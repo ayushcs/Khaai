@@ -360,10 +360,12 @@ export class KhaaiRoom extends Room<{ state: KhaaiRoomState }> {
       tz = 0;
       wantsNitro = v.nitroFuel > 15;
     } else {
-      // ~40% of bots target an alive human player if available
+      // Gradually ramp human targeting from 10% at match start to 25% as match progresses
+      const matchProgress = Math.max(0, Math.min(1, (120 - this.state.matchTimeLeft) / 120));
+      const targetThreshold = 1.0 + 1.5 * matchProgress; // 1.0..2.5 out of 10
       const botHash = botId.charCodeAt(botId.length - 1) % 10;
       let targetV: ServerVehicleBody | null = null;
-      if (botHash < 4) {
+      if (botHash < targetThreshold) {
         let bestHumanDist = Infinity;
         this.vehicles.forEach((other, otherId) => {
           const p = this.state.players.get(otherId);
